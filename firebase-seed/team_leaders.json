@@ -1,0 +1,32 @@
+{
+  "team_leaders": [
+    {
+      "id": "tl1",
+      "name": "Arjun Mehta",
+      "role": "Engineering Lead",
+      "department": "Engineering",
+      "managerId": "m1"
+    },
+    {
+      "id": "tl2",
+      "name": "Kavita Sharma",
+      "role": "Product Manager",
+      "department": "Product",
+      "managerId": "m2"
+    },
+    {
+      "id": "tl3",
+      "name": "Rohit Verma",
+      "role": "HR Manager",
+      "department": "HR",
+      "managerId": "m3"
+    },
+    {
+      "id": "tl4",
+      "name": "Suresh Patel",
+      "role": "Marketing Manager",
+      "department": "Marketing",
+      "managerId": "m4"
+    }
+  ]
+}

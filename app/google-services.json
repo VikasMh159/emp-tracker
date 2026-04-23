@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "957689741199",
+    "project_id": "ept-tracker-prod-23344",
+    "storage_bucket": "ept-tracker-prod-23344.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:957689741199:android:0d459e57d121fcf0ecd5fa",
+        "android_client_info": {
+          "package_name": "com.ept.tracker"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "957689741199-0fbe4s8qrrspho0phpv11s9tpv65dpsl.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDUExWlw9lckmdasaVQXEdqyM9ZhZcjozY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "957689741199-0fbe4s8qrrspho0phpv11s9tpv65dpsl.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

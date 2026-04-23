@@ -1,0 +1,16 @@
+{
+  "admins": [
+    {
+      "id": "a1",
+      "name": "Rakesh Gupta",
+      "role": "Admin",
+      "department": "Global"
+    },
+    {
+      "id": "a2",
+      "name": "Sunita Sharma",
+      "role": "Admin",
+      "department": "Operations"
+    }
+  ]
+}

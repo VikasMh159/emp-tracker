@@ -1,0 +1,104 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function signedInUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function hasField(data, field) {
+      return field in data && data[field] != null;
+    }
+
+    function signedInUserExists() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isAdmin() {
+      return signedInUserExists() &&
+        signedInUserDoc().data.accessRole == 'admin';
+    }
+
+    function isManagerRole() {
+      return signedInUserExists() &&
+        (
+          signedInUserDoc().data.accessRole == 'manager' ||
+          signedInUserDoc().data.accessRole == 'teamleader' ||
+          signedInUserDoc().data.accessRole == 'hr'
+        );
+    }
+
+    function canManageUser(userId) {
+      return isAdmin() ||
+        (isManagerRole() &&
+          get(/databases/$(database)/documents/users/$(userId)).data.managerId == request.auth.uid);
+    }
+
+    match /users/{userId} {
+      allow read: if isAuthenticated() && userId == request.auth.uid;
+      allow read: if isAuthenticated() && (isAdmin() || isManagerRole());
+
+      allow create: if isAuthenticated() &&
+        (isAdmin() || isManagerRole()) &&
+        hasField(request.resource.data, 'employeeId') &&
+        hasField(request.resource.data, 'name') &&
+        hasField(request.resource.data, 'email') &&
+        hasField(request.resource.data, 'accessRole') &&
+        hasField(request.resource.data, 'isActive');
+
+      allow update: if isAuthenticated() &&
+        (isAdmin() || canManageUser(userId) || userId == request.auth.uid);
+
+      allow delete: if false;
+    }
+
+    match /tasks/{taskId} {
+      allow read: if isAuthenticated() &&
+        (
+          isAdmin() ||
+          resource.data.assignedBy == request.auth.uid ||
+          resource.data.assignedTo == request.auth.uid
+        );
+
+      allow create: if isAuthenticated() &&
+        (isAdmin() || isManagerRole()) &&
+        hasField(request.resource.data, 'title') &&
+        hasField(request.resource.data, 'assignedTo') &&
+        hasField(request.resource.data, 'assignedBy') &&
+        request.resource.data.assignedBy == request.auth.uid;
+
+      allow update: if isAuthenticated() &&
+        (
+          isAdmin() ||
+          resource.data.assignedBy == request.auth.uid ||
+          resource.data.assignedTo == request.auth.uid
+        );
+
+      allow delete: if isAuthenticated() &&
+        (
+          isAdmin() ||
+          resource.data.assignedBy == request.auth.uid
+        );
+    }
+
+    match /performance/{perfId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && (isAdmin() || isManagerRole());
+      allow update, delete: if isAuthenticated() && (isAdmin() || isManagerRole());
+    }
+
+    match /analytics_cache/{docId} {
+      allow read: if isAuthenticated() && (isAdmin() || isManagerRole());
+      allow write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

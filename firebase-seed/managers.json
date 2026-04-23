@@ -1,0 +1,32 @@
+{
+  "managers": [
+    {
+      "id": "m1",
+      "name": "Vikas Sharma",
+      "role": "Engineering Manager",
+      "department": "Engineering",
+      "adminId": "a1"
+    },
+    {
+      "id": "m2",
+      "name": "Anjali Mehta",
+      "role": "Product Manager",
+      "department": "Product",
+      "adminId": "a1"
+    },
+    {
+      "id": "m3",
+      "name": "Rohit Kapoor",
+      "role": "HR Manager",
+      "department": "HR",
+      "adminId": "a2"
+    },
+    {
+      "id": "m4",
+      "name": "Suresh Verma",
+      "role": "Marketing Manager",
+      "department": "Marketing",
+      "adminId": "a2"
+    }
+  ]
+}

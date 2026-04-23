@@ -1,0 +1,94 @@
+{
+  "employees": [
+    {
+      "id": "e1",
+      "name": "Aman Patel",
+      "role": "Frontend Developer",
+      "leaderId": "tl1"
+    },
+    {
+      "id": "e2",
+      "name": "Neha Shah",
+      "role": "Backend Developer",
+      "leaderId": "tl1"
+    },
+    {
+      "id": "e3",
+      "name": "Jay Desai",
+      "role": "Full Stack Developer",
+      "leaderId": "tl1"
+    },
+    {
+      "id": "e4",
+      "name": "Pooja Mehta",
+      "role": "QA Engineer",
+      "leaderId": "tl1"
+    },
+    {
+      "id": "e5",
+      "name": "Rahul Jain",
+      "role": "DevOps Engineer",
+      "leaderId": "tl1"
+    },
+    {
+      "id": "e6",
+      "name": "Sneha Kapoor",
+      "role": "UX Designer",
+      "leaderId": "tl2"
+    },
+    {
+      "id": "e7",
+      "name": "Riya Patel",
+      "role": "UI Designer",
+      "leaderId": "tl2"
+    },
+    {
+      "id": "e8",
+      "name": "Karan Singh",
+      "role": "Product Designer",
+      "leaderId": "tl2"
+    },
+    {
+      "id": "e9",
+      "name": "Amit Shah",
+      "role": "UX Researcher",
+      "leaderId": "tl2"
+    },
+    {
+      "id": "e10",
+      "name": "Mohit Singh",
+      "role": "Recruiter",
+      "leaderId": "tl3"
+    },
+    {
+      "id": "e11",
+      "name": "Priya Verma",
+      "role": "Office Admin",
+      "leaderId": "tl3"
+    },
+    {
+      "id": "e12",
+      "name": "Nikita Shah",
+      "role": "Content Writer",
+      "leaderId": "tl4"
+    },
+    {
+      "id": "e13",
+      "name": "Vikas Kumar",
+      "role": "SEO Specialist",
+      "leaderId": "tl4"
+    },
+    {
+      "id": "e14",
+      "name": "Raj Malhotra",
+      "role": "Sales Executive",
+      "leaderId": "tl4"
+    },
+    {
+      "id": "e15",
+      "name": "Ayesha Khan",
+      "role": "Customer Success",
+      "leaderId": "tl4"
+    }
+  ]
+}
