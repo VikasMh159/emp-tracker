@@ -25,6 +25,9 @@ enum class UserRole(
     val canManageUsers: Boolean
         get() = isManagerLike
 
+    val canViewAnalytics: Boolean
+        get() = isManagerLike
+
     companion object {
         fun fromValue(value: String): UserRole =
             if (value.equals("super_admin", ignoreCase = true)) ADMIN else
@@ -143,7 +146,7 @@ data class MonthlyTrend(
 )
 
 data class RoleDistribution(
-    val role: UserRole = UserRole.EMPLOYEE,
+    val roleName: String = "",
     val count: Int = 0
 )
 
@@ -151,6 +154,8 @@ data class StatsDashboard(
     val performanceMetrics: List<EmployeeStats> = emptyList(),
     val leaderboard: List<EmployeeStats> = emptyList(),
     val roleDistribution: List<RoleDistribution> = emptyList(),
+    val employeeRoleDistribution: List<RoleDistribution> = emptyList(),
+    val staffRoleDistribution: List<RoleDistribution> = emptyList(),
     val totalUsers: Int = 0,
     val totalCompletedTasks: Int = 0
 )
@@ -166,5 +171,6 @@ data class ReportFilter(
     val startDate: LocalDate? = null,
     val endDate: LocalDate? = null,
     val minRating: Float? = null,
-    val maxRating: Float? = null
+    val maxRating: Float? = null,
+    val format: String = "CSV"
 )

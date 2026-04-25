@@ -2,6 +2,7 @@ package com.ept.tracker.presentation.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.ept.tracker.domain.model.AttendanceStatus
 import com.ept.tracker.domain.model.Gender
 import com.ept.tracker.domain.model.Department
 import com.ept.tracker.domain.model.Employee
@@ -42,6 +43,8 @@ import kotlinx.datetime.toLocalDateTime
 import java.util.UUID
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+
+private fun normalizeContactValue(value: String): String = value.filter(Char::isDigit).take(10)
 
 @HiltViewModel
 class AuthViewModel @Inject constructor(
@@ -138,6 +141,7 @@ class AuthViewModel @Inject constructor(
 class EmployeeListViewModel @Inject constructor(
     private val getEmployeesUseCase: GetEmployeesUseCase,
     private val addEmployeeUseCase: AddEmployeeUseCase,
+    private val updateEmployeeUseCase: UpdateEmployeeUseCase,
     private val deleteEmployeeUseCase: DeleteEmployeeUseCase,
     getCurrentUserUseCase: GetCurrentUserUseCase
 ) : ViewModel() {
@@ -196,6 +200,7 @@ class EmployeeListViewModel @Inject constructor(
         val query = state.searchQuery.trim()
         val base = when (mode) {
             StaffScreenMode.ALL -> allEmployees.value
+            StaffScreenMode.STAFF -> allEmployees.value.filter { it.accessRole != UserRole.EMPLOYEE }
             StaffScreenMode.EMPLOYEE -> allEmployees.value.filter { it.accessRole == UserRole.EMPLOYEE }
         }
 
@@ -231,6 +236,20 @@ class EmployeeListViewModel @Inject constructor(
         }
     }
 
+    fun getAssignableEmployeesForLeader(leaderId: String): List<Employee> {
+        val leader = allEmployees.value.firstOrNull { it.id == leaderId } ?: return emptyList()
+        return allEmployees.value
+            .filter { employee ->
+                employee.accessRole == UserRole.EMPLOYEE &&
+                    employee.id != leaderId &&
+                    employee.effectiveLeaderId.isBlank()
+            }
+            .sortedWith(
+                compareBy<Employee> { it.department != leader.department }
+                    .thenBy { it.name.lowercase() }
+            )
+    }
+
     fun addEmployee(
         name: String,
         role: String,
@@ -259,10 +278,15 @@ class EmployeeListViewModel @Inject constructor(
         val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
         val generatedId = UUID.randomUUID().toString()
         val generatedEmployeeId = "EMP-${generatedId.take(8).uppercase()}"
-        val normalizedLeaderId = if (currentUser.accessRole == UserRole.ADMIN) {
-            leaderId.takeIf { it.isNotBlank() } ?: ""
-        } else {
-            leaderId.takeIf { it.isNotBlank() } ?: currentUser.id
+        val normalizedLeaderId = leaderId.takeIf { it.isNotBlank() } ?: ""
+        if (accessRole == UserRole.EMPLOYEE && normalizedLeaderId.isNotBlank()) {
+            val currentTeamSize = allEmployees.value.count {
+                it.accessRole == UserRole.EMPLOYEE && it.leaderId == normalizedLeaderId
+            }
+            if (currentTeamSize >= 7) {
+                _uiState.update { it.copy(error = "This team already has 7 members. Remove one before adding another.") }
+                return
+            }
         }
 
         val employee = Employee(
@@ -284,13 +308,21 @@ class EmployeeListViewModel @Inject constructor(
         )
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null) }
+            _uiState.update { it.copy(isLoading = true, error = null, addState = UiState.Loading) }
             when (val result = addEmployeeUseCase(employee)) {
-                is Resource.Success -> _uiState.update { it.copy(isLoading = false) }
-                is Resource.Error -> _uiState.update { it.copy(isLoading = false, error = result.message) }
-                Resource.Loading -> _uiState.update { it.copy(isLoading = true) }
+                is Resource.Success -> _uiState.update {
+                    it.copy(isLoading = false, error = null, addState = UiState.Success(result.data))
+                }
+                is Resource.Error -> _uiState.update {
+                    it.copy(isLoading = false, error = result.message, addState = UiState.Error(result.message))
+                }
+                Resource.Loading -> _uiState.update { it.copy(isLoading = true, addState = UiState.Loading) }
             }
         }
+    }
+
+    fun clearAddState() {
+        _uiState.update { it.copy(addState = UiState.Idle, error = null) }
     }
 
     fun onDeleteClick(employee: Employee) {
@@ -310,12 +342,80 @@ class EmployeeListViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     employeeToDelete = null,
+                    error = (result as? Resource.Error)?.message,
                     deleteState = when (result) {
                         is Resource.Success -> UiState.Success(Unit)
                         is Resource.Error -> UiState.Error(result.message)
                         else -> UiState.Idle
                     }
                 )
+            }
+        }
+    }
+
+    fun updateAttendanceStatus(employeeId: String, status: AttendanceStatus) {
+        val currentUser = _uiState.value.currentUser ?: return
+        if (!currentUser.accessRole.canManageUsers) {
+            _uiState.update { it.copy(error = "Only high-role users can mark attendance") }
+            return
+        }
+        val employee = allEmployees.value.firstOrNull { it.id == employeeId } ?: run {
+            _uiState.update { it.copy(error = "Profile not found") }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, error = null) }
+            when (val result = updateEmployeeUseCase(employee.copy(attendanceStatus = status))) {
+                is Resource.Success -> _uiState.update { it.copy(isLoading = false, error = null) }
+                is Resource.Error -> _uiState.update { it.copy(isLoading = false, error = result.message) }
+                Resource.Loading -> _uiState.update { it.copy(isLoading = true) }
+            }
+        }
+    }
+
+    fun assignExistingEmployeeToLeader(employeeId: String, leaderId: String) {
+        val employee = allEmployees.value.firstOrNull { it.id == employeeId } ?: run {
+            _uiState.update { it.copy(error = "Employee not found") }
+            return
+        }
+        val leader = allEmployees.value.firstOrNull { it.id == leaderId } ?: run {
+            _uiState.update { it.copy(error = "Team leader not found") }
+            return
+        }
+        val currentUser = _uiState.value.currentUser ?: return
+        if (!currentUser.accessRole.canManageUsers) {
+            _uiState.update { it.copy(error = "Only admin or manager roles can manage teams") }
+            return
+        }
+        if (employee.accessRole != UserRole.EMPLOYEE) {
+            _uiState.update { it.copy(error = "Only employee profiles can be added to a team") }
+            return
+        }
+        if (employee.effectiveLeaderId.isNotBlank()) {
+            _uiState.update { it.copy(error = "${employee.name} is already assigned to a team") }
+            return
+        }
+        val currentTeamSize = allEmployees.value.count {
+            it.accessRole == UserRole.EMPLOYEE && it.leaderId == leaderId
+        }
+        if (currentTeamSize >= 7) {
+            _uiState.update { it.copy(error = "This team already has 7 members. Remove one before adding another.") }
+            return
+        }
+
+        val updatedEmployee = employee.copy(
+            department = leader.department,
+            managerId = leader.id,
+            leaderId = leader.id
+        )
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, error = null) }
+            when (val result = updateEmployeeUseCase(updatedEmployee)) {
+                is Resource.Success -> _uiState.update { it.copy(isLoading = false) }
+                is Resource.Error -> _uiState.update { it.copy(isLoading = false, error = result.message) }
+                Resource.Loading -> _uiState.update { it.copy(isLoading = true) }
             }
         }
     }
@@ -366,6 +466,7 @@ class EmployeeFormViewModel @Inject constructor(
                             email = emp.email,
                             contact = emp.contact,
                             profileImageUrl = emp.profileImageUrl,
+                            attendanceStatus = emp.attendanceStatus,
                             isLoading = false,
                             isEditing = true
                         )
@@ -383,7 +484,9 @@ class EmployeeFormViewModel @Inject constructor(
     fun onRoleChange(v: String) = _uiState.update { it.copy(role = v, roleError = null) }
     fun onJoiningDateChange(v: String) = _uiState.update { it.copy(joiningDateText = v, joiningDateError = null) }
     fun onEmailChange(v: String) = _uiState.update { it.copy(email = v, emailError = null) }
-    fun onContactChange(v: String) = _uiState.update { it.copy(contact = v, contactError = null) }
+    fun onContactChange(v: String) = _uiState.update {
+        it.copy(contact = normalizeContactValue(v), contactError = null)
+    }
 
     fun saveEmployee(existingEmployeeId: String? = null) {
         val state = _uiState.value
@@ -408,12 +511,15 @@ class EmployeeFormViewModel @Inject constructor(
                 joiningDate = joiningDate,
                 email = state.email.trim(),
                 contact = state.contact.trim(),
-                profileImageUrl = state.profileImageUrl
+                profileImageUrl = state.profileImageUrl,
+                attendanceStatus = state.attendanceStatus
             )
 
             val result = if (state.isEditing && existingEmployeeId != null) {
-                updateEmployeeUseCase(employee.copy(id = existingEmployeeId)).let {
-                    if (it.isSuccess) Resource.Success(existingEmployeeId) else it as Resource<String>
+                when (val updateResult = updateEmployeeUseCase(employee.copy(id = existingEmployeeId))) {
+                    is Resource.Success -> Resource.Success(existingEmployeeId)
+                    is Resource.Error -> Resource.Error(updateResult.message, updateResult.exception)
+                    Resource.Loading -> Resource.Loading
                 }
             } else {
                 addEmployeeUseCase(employee)

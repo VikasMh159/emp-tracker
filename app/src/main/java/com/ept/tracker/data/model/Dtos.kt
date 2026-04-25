@@ -1,5 +1,6 @@
 package com.ept.tracker.data.model
 
+import com.ept.tracker.domain.model.AttendanceStatus
 import com.ept.tracker.domain.model.Department
 import com.ept.tracker.domain.model.Employee
 import com.ept.tracker.domain.model.Gender
@@ -37,6 +38,7 @@ data class EmployeeDto(
     val profileImageUrl: String? = null,
     val avatar: String? = null,
     val rbacRole: String = RbacRole.employee.name,
+    val status: String = AttendanceStatus.PRESENT.firestoreValue,
     val isActive: Boolean = true,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
@@ -58,6 +60,7 @@ data class EmployeeDto(
         profileImageUrl = profileImageUrl,
         avatar = avatar ?: profileImageUrl.orEmpty(),
         rbacRole = RbacRole.entries.firstOrNull { it.name.equals(rbacRole, ignoreCase = true) } ?: RbacRole.employee,
+        attendanceStatus = AttendanceStatus.fromValue(status),
         isActive = isActive,
         createdAt = createdAt?.toLocalDateTime(),
         updatedAt = updatedAt?.toLocalDateTime()
@@ -80,6 +83,7 @@ fun Employee.toFirestoreMap(): Map<String, Any?> = mapOf(
     "profileImageUrl" to profileImageUrl,
     "avatar" to avatar.ifBlank { profileImageUrl.orEmpty() },
     "rbacRole" to rbacRole.name,
+    "status" to attendanceStatus.firestoreValue,
     "isActive" to isActive,
     "updatedAt" to Timestamp.now()
 )

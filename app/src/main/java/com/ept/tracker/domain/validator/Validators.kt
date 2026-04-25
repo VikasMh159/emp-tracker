@@ -8,6 +8,12 @@ import kotlinx.datetime.toLocalDateTime
 import javax.inject.Inject
 import javax.inject.Singleton
 
+private val EMAIL_REGEX = Regex(
+    pattern = "^[A-Za-z0-9+_.%\\-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"
+)
+
+private fun isValidEmailAddress(value: String): Boolean = EMAIL_REGEX.matches(value.trim())
+
 // Validation result
 
 sealed class ValidationResult {
@@ -44,7 +50,7 @@ class EmployeeValidator @Inject constructor() {
 
     fun validateEmail(email: String): ValidationResult {
         if (email.isBlank()) return ValidationResult.Invalid("Email is required")
-        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+        if (!isValidEmailAddress(email)) {
             return ValidationResult.Invalid("Please enter a valid email address")
         }
         return ValidationResult.Valid
@@ -148,15 +154,16 @@ class AuthValidator @Inject constructor() {
 
     fun validateIdentifier(identifier: String): ValidationResult {
         if (identifier.isBlank()) return ValidationResult.Invalid("Email address is required")
-        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(identifier).matches()) {
+        if (!isValidEmailAddress(identifier)) {
             return ValidationResult.Invalid("Please enter a valid email address")
         }
         return ValidationResult.Valid
     }
 
+    fun validateEmail(email: String): ValidationResult = validateIdentifier(email)
+
     fun validatePassword(password: String): ValidationResult {
         if (password.isBlank()) return ValidationResult.Invalid("Password is required")
-        if (password.length < 6) return ValidationResult.Invalid("Password must be at least 6 characters")
         return ValidationResult.Valid
     }
 }

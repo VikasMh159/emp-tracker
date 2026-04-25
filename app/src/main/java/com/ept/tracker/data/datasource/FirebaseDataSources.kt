@@ -10,6 +10,8 @@ import com.ept.tracker.domain.model.PerformanceEvaluation
 import com.ept.tracker.domain.model.Task
 import com.ept.tracker.domain.model.TaskStatus
 import com.ept.tracker.domain.model.UserRole
+import com.ept.tracker.domain.model.accessibleEmployeeIds
+import com.ept.tracker.domain.model.canAccessEmployee
 import com.ept.tracker.domain.model.canAssignTasks
 import com.ept.tracker.domain.model.effectiveLeaderId
 import com.ept.tracker.domain.model.isAdmin
@@ -25,6 +27,7 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
 import com.google.firebase.storage.FirebaseStorage
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +38,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
@@ -45,7 +50,9 @@ object FirestoreCollections {
     const val USERS = "users"
     const val TASKS = "tasks"
     const val PERFORMANCE = "performance"
+    const val ATTENDANCE = "attendance"
     const val ANALYTICS_CACHE = "analytics_cache"
+    const val NOTIFICATIONS = "notifications"
 }
 
 private fun DocumentSnapshot.toEmployeeOrNull(): Employee? =
@@ -66,17 +73,18 @@ class FirebaseAuthDataSource @Inject constructor(
     private val usersCollection get() = db.collection(FirestoreCollections.USERS)
     private val _currentUser = MutableStateFlow<Employee?>(null)
     val currentUser: StateFlow<Employee?> = _currentUser
+    private var currentUserListener: ListenerRegistration? = null
 
     init {
         auth.addAuthStateListener { firebaseAuth ->
             val firebaseUser = firebaseAuth.currentUser
             if (firebaseUser == null) {
+                currentUserListener?.remove()
+                currentUserListener = null
                 _currentUser.value = null
             } else {
                 scope.launch {
-                    _currentUser.value = runCatching {
-                        resolveAuthenticatedUserProfile(firebaseUser)
-                    }.getOrNull()
+                    attachCurrentUserListener(firebaseUser)
                 }
             }
         }
@@ -155,6 +163,15 @@ class FirebaseAuthDataSource @Inject constructor(
         }
     }
 
+    private suspend fun attachCurrentUserListener(firebaseUser: FirebaseUser) {
+        currentUserListener?.remove()
+        firebaseUser.getIdToken(true).await()
+        currentUserListener = usersCollection.document(firebaseUser.uid)
+            .addSnapshotListener { snapshot, _ ->
+                _currentUser.value = snapshot?.toEmployeeOrNull()
+            }
+    }
+
     private fun mapAuthError(e: Exception): String = when (e) {
         is FirebaseAuthInvalidCredentialsException -> "Wrong password or invalid login credentials"
         is FirebaseAuthInvalidUserException -> "No Firebase Auth user found for this employee/email"
@@ -181,48 +198,84 @@ class EmployeeDataSource @Inject constructor(
     private val col get() = db.collection(FirestoreCollections.USERS)
     private fun List<Employee>.sortedByName(): List<Employee> = sortedBy { it.name.lowercase() }
 
+    private suspend fun loadEmployeesOnce(isActive: Boolean? = null): List<Employee> {
+        val snapshot = when (isActive) {
+            null -> col.get().await()
+            else -> col.whereEqualTo("isActive", isActive).get().await()
+        }
+        return snapshot.documents.mapNotNull(DocumentSnapshot::toEmployeeOrNull).sortedByName()
+    }
+
+    private fun scopedEmployees(viewer: Employee?, employees: List<Employee>): List<Employee> {
+        return when {
+            viewer == null -> employees
+            viewer.isAdmin -> employees
+            viewer.isManagerLike -> {
+                val accessibleIds = viewer.accessibleEmployeeIds(employees)
+                employees.filter { it.id in accessibleIds }
+            }
+            else -> employees.filter { it.id == viewer.id }
+        }
+    }
+
+    private fun applyFilter(employees: List<Employee>, filter: EmployeeFilter): List<Employee> {
+        val byDepartment = filter.department?.let { department ->
+            employees.filter { it.department == department }
+        } ?: employees
+
+        if (filter.query.isBlank()) return byDepartment.sortedByName()
+
+        return byDepartment.filter {
+            it.name.contains(filter.query, ignoreCase = true) ||
+                it.email.contains(filter.query, ignoreCase = true) ||
+                it.employeeId.contains(filter.query, ignoreCase = true) ||
+                it.role.contains(filter.query, ignoreCase = true) ||
+                it.department.displayName.contains(filter.query, ignoreCase = true) ||
+                it.accessRole.displayName.contains(filter.query, ignoreCase = true) ||
+                it.accessRole.firestoreValue.contains(filter.query, ignoreCase = true)
+        }.sortedByName()
+    }
+
     fun getEmployees(filter: EmployeeFilter): Flow<Resource<List<Employee>>> = callbackFlow {
         trySend(Resource.Loading)
+        var listener: ListenerRegistration? = null
+        val job = launch {
+            authDataSource.currentUser.collectLatest { viewer ->
+                listener?.remove()
+                val baseQuery = when {
+                    viewer != null && !viewer.isAdmin && !viewer.isManagerLike ->
+                        col.whereEqualTo("employeeId", viewer.employeeId).whereEqualTo("isActive", true)
+                    filter.isActive == null -> col
+                    viewer == null -> col.whereEqualTo("isActive", filter.isActive)
+                    viewer.isAdmin -> col.whereEqualTo("isActive", filter.isActive)
+                    viewer.isManagerLike -> col.whereEqualTo("isActive", filter.isActive)
+                    else -> col
+                }
 
-        val viewer = authDataSource.currentUser.value
-        val baseQuery = when {
-            viewer == null -> col.whereEqualTo("isActive", true)
-            viewer.isAdmin -> col.whereEqualTo("isActive", filter.isActive ?: true)
-            viewer.isManagerLike -> col.whereEqualTo("leaderId", viewer.id).whereEqualTo("isActive", filter.isActive ?: true)
-            else -> col.whereEqualTo("employeeId", viewer.employeeId).whereEqualTo("isActive", true)
-        }
+                listener = baseQuery.addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        trySend(Resource.Error("Failed to load users: ${error.message}", error))
+                        return@addSnapshotListener
+                    }
 
-        var query: Query = baseQuery
-        filter.department?.let { query = query.whereEqualTo("department", it.name) }
+                    val employees = snapshot?.documents?.mapNotNull { doc ->
+                        doc.toEmployeeOrNull()
+                    }.orEmpty().sortedByName()
 
-        val listener = query.addSnapshotListener { snapshot, error ->
-            if (error != null) {
-                trySend(Resource.Error("Failed to load users: ${error.message}", error))
-                return@addSnapshotListener
-            }
+                    val filtered = applyFilter(
+                        scopedEmployees(viewer, employees),
+                        filter
+                    )
 
-            val employees = snapshot?.documents?.mapNotNull { doc ->
-                doc.toEmployeeOrNull()
-            }.orEmpty().sortedByName()
-
-            val filtered = if (filter.query.isBlank()) {
-                employees
-            } else {
-                employees.filter {
-                    it.name.contains(filter.query, ignoreCase = true) ||
-                        it.email.contains(filter.query, ignoreCase = true) ||
-                        it.employeeId.contains(filter.query, ignoreCase = true) ||
-                        it.role.contains(filter.query, ignoreCase = true) ||
-                        it.department.displayName.contains(filter.query, ignoreCase = true) ||
-                        it.accessRole.displayName.contains(filter.query, ignoreCase = true) ||
-                        it.accessRole.firestoreValue.contains(filter.query, ignoreCase = true)
+                    trySend(Resource.Success(filtered))
                 }
             }
-
-            trySend(Resource.Success(filtered))
         }
 
-        awaitClose { listener.remove() }
+        awaitClose {
+            listener?.remove()
+            job.cancel()
+        }
     }
 
     suspend fun getEmployeeById(id: String): Resource<Employee> {
@@ -235,7 +288,10 @@ class EmployeeDataSource @Inject constructor(
             val allowed = when {
                 viewer == null -> false
                 viewer.isAdmin -> true
-                viewer.isManagerLike -> employee.effectiveLeaderId == viewer.id || employee.id == viewer.id
+                viewer.isManagerLike -> {
+                    val allEmployees = loadEmployeesOnce()
+                    viewer.canAccessEmployee(employee.id, allEmployees)
+                }
                 else -> employee.id == viewer.id
             }
 
@@ -251,15 +307,7 @@ class EmployeeDataSource @Inject constructor(
             if (viewer == null) {
                 return Resource.Success(emptyList())
             }
-            val snapshot = when {
-                viewer.isAdmin -> col.whereEqualTo("isActive", true).get().await()
-                viewer.isManagerLike -> col.whereEqualTo("leaderId", viewer.id).whereEqualTo("isActive", true).get().await()
-                else -> col.whereEqualTo("employeeId", viewer.employeeId).whereEqualTo("isActive", true).get().await()
-            }
-
-            val employees = snapshot.documents.mapNotNull { doc ->
-                doc.toEmployeeOrNull()
-            }.sortedByName()
+            val employees = scopedEmployees(viewer, loadEmployeesOnce(isActive = true)).sortedByName()
             Resource.Success(employees)
         } catch (e: Exception) {
             Resource.Error("Failed to load users: ${e.message}", e)
@@ -268,14 +316,14 @@ class EmployeeDataSource @Inject constructor(
 
     suspend fun getManagedEmployees(managerId: String): Resource<List<Employee>> {
         return try {
-            val snapshot = col.whereEqualTo("leaderId", managerId)
-                .whereEqualTo("isActive", true)
-                .get()
-                .await()
+            val employees = loadEmployeesOnce(isActive = true)
+            val manager = employees.firstOrNull { it.id == managerId }
+            val managed = when (manager) {
+                null -> employees.filter { it.managerId == managerId || it.leaderId == managerId }
+                else -> employees.filter { it.id in manager.accessibleEmployeeIds(employees) && it.id != manager.id }
+            }
             Resource.Success(
-                snapshot.documents
-                    .mapNotNull { it.toObject(EmployeeDto::class.java)?.toDomain(it.id) }
-                    .sortedByName()
+                managed.sortedByName()
             )
             
         } catch (e: Exception) {
@@ -291,10 +339,23 @@ class EmployeeDataSource @Inject constructor(
                 return Resource.Error("Only admin can create staff profiles")
             }
             val allowedAccessRole = if (viewer.isAdmin) employee.accessRole else UserRole.EMPLOYEE
-            val assignedLeaderId = if (viewer.isAdmin || allowedAccessRole != UserRole.EMPLOYEE) {
-                employee.effectiveLeaderId
-            } else {
-                employee.effectiveLeaderId.ifBlank { viewer.id }
+            val allActiveEmployees = loadEmployeesOnce(isActive = true)
+            val accessibleIds = viewer.accessibleEmployeeIds(allActiveEmployees)
+            val assignedLeaderId = employee.effectiveLeaderId
+            if (!viewer.isAdmin && assignedLeaderId.isNotBlank() && assignedLeaderId !in accessibleIds) {
+                return Resource.Error("You can add employees only inside your access scope")
+            }
+            if (allowedAccessRole == UserRole.EMPLOYEE && assignedLeaderId.isNotBlank()) {
+                val activeTeamMembers = col
+                    .whereEqualTo("leaderId", assignedLeaderId)
+                    .whereEqualTo("accessRole", UserRole.EMPLOYEE.firestoreValue)
+                    .whereEqualTo("isActive", true)
+                    .get()
+                    .await()
+                    .size()
+                if (activeTeamMembers >= 7) {
+                    return Resource.Error("This team already has 7 members")
+                }
             }
 
             val payload = employee.copy(
@@ -327,6 +388,7 @@ class EmployeeDataSource @Inject constructor(
                     "createdAt" to com.google.firebase.Timestamp.now()
                 )
             ).await()
+            db.waitForPendingWrites().await()
             Resource.Success(docRef.id)
         } catch (e: Exception) {
             Resource.Error("Failed to add user: ${e.message}", e)
@@ -349,11 +411,12 @@ class EmployeeDataSource @Inject constructor(
         return try {
             val viewer = authDataSource.currentUser.value ?: return Resource.Error("Authentication required")
             val existing = getEmployeeById(employee.id).getOrNull() ?: return Resource.Error("User not found")
-            val allowed = viewer.isAdmin || (viewer.isManagerLike && existing.effectiveLeaderId == viewer.id)
+            val allEmployees = loadEmployeesOnce()
+            val allowed = viewer.isAdmin || (viewer.isManagerLike && viewer.canAccessEmployee(existing.id, allEmployees))
             if (!allowed) return Resource.Error("Access denied")
 
             val allowedAccessRole = when (viewer.accessRole) {
-                UserRole.ADMIN -> UserRole.EMPLOYEE
+                UserRole.ADMIN -> employee.accessRole
                 else -> existing.accessRole
             }
 
@@ -364,6 +427,7 @@ class EmployeeDataSource @Inject constructor(
                 isTeamLeader = employee.isEffectiveTeamLeader || allowedAccessRole == UserRole.TEAM_LEADER
             )
             col.document(employee.id).update(payload.toFirestoreMap()).await()
+            db.waitForPendingWrites().await()
             Resource.Success(Unit)
         } catch (e: Exception) {
             Resource.Error("Failed to update user: ${e.message}", e)
@@ -374,10 +438,29 @@ class EmployeeDataSource @Inject constructor(
         return try {
             val viewer = authDataSource.currentUser.value ?: return Resource.Error("Authentication required")
             val target = getEmployeeById(id).getOrNull() ?: return Resource.Error("User not found")
-            val allowed = viewer.isAdmin || (viewer.isManagerLike && target.effectiveLeaderId == viewer.id)
+            val allEmployees = loadEmployeesOnce()
+            val allowed = viewer.isAdmin || (viewer.isManagerLike && viewer.canAccessEmployee(target.id, allEmployees))
             if (!allowed) return Resource.Error("Access denied")
-
-            col.document(id).update("isActive", false, "updatedAt", com.google.firebase.Timestamp.now()).await()
+            val directReportsByLeader = col.whereEqualTo("leaderId", id).get().await()
+            val directReportsByManager = col.whereEqualTo("managerId", id).get().await()
+            val batch = db.batch()
+            val updatedAt = com.google.firebase.Timestamp.now()
+            (directReportsByLeader.documents + directReportsByManager.documents)
+                .distinctBy { it.id }
+                .filter { it.id != id }
+                .forEach { doc ->
+                    batch.update(
+                        doc.reference,
+                        mapOf(
+                            "leaderId" to "",
+                            "managerId" to com.google.firebase.firestore.FieldValue.delete(),
+                            "updatedAt" to updatedAt
+                        )
+                    )
+                }
+            batch.delete(col.document(id))
+            batch.commit().await()
+            db.waitForPendingWrites().await()
             Resource.Success(Unit)
         } catch (e: Exception) {
             Resource.Error("Failed to delete user: ${e.message}", e)
@@ -405,9 +488,20 @@ class EmployeeDataSource @Inject constructor(
 class TaskDataSource @Inject constructor(
     private val db: FirebaseFirestore,
     private val authDataSource: FirebaseAuthDataSource,
-    private val employeeDataSource: EmployeeDataSource
+    private val employeeDataSource: EmployeeDataSource,
+    private val notificationDataSource: NotificationDataSource
 ) {
     private val col get() = db.collection(FirestoreCollections.TASKS)
+    private fun sortTasks(tasks: Collection<Task>): List<Task> =
+        tasks.sortedWith(
+            compareByDescending<Task> { it.timestamp ?: kotlinx.datetime.LocalDateTime.parse("1970-01-01T00:00:00") }
+                .thenBy { it.title.lowercase() }
+        )
+
+    private suspend fun accessibleTaskEmployeeIds(viewer: Employee): List<String> {
+        val managed = employeeDataSource.getManagedEmployees(viewer.id).getOrNull().orEmpty()
+        return (managed.map(Employee::id) + viewer.id).distinct()
+    }
 
     fun getTasksByEmployee(employeeId: String): Flow<Resource<List<Task>>> = callbackFlow {
         trySend(Resource.Loading)
@@ -428,29 +522,80 @@ class TaskDataSource @Inject constructor(
 
     fun getAllTasks(): Flow<Resource<List<Task>>> = callbackFlow {
         trySend(Resource.Loading)
-        val viewer = authDataSource.currentUser.value
-        if (viewer == null) {
-            trySend(Resource.Success(emptyList()))
-            awaitClose { }
-            return@callbackFlow
-        }
-        val query = when {
-            viewer.isAdmin -> col.orderBy("timestamp", Query.Direction.DESCENDING)
-            viewer.isManagerLike -> col.whereEqualTo("assignedBy", viewer.id).orderBy("timestamp", Query.Direction.DESCENDING)
-            else -> col.whereEqualTo("assignedTo", viewer.id).orderBy("timestamp", Query.Direction.DESCENDING)
-        }
+        val listeners = mutableListOf<ListenerRegistration>()
+        val job = launch {
+            authDataSource.currentUser.collectLatest { viewer ->
+                listeners.forEach { it.remove() }
+                listeners.clear()
 
-        val listener = query.addSnapshotListener { snapshot, error ->
-            if (error != null) {
-                trySend(Resource.Error(error.message ?: "Unknown error", error))
-                return@addSnapshotListener
+                if (viewer == null) {
+                    trySend(Resource.Success(emptyList()))
+                    return@collectLatest
+                }
+
+                when {
+                    viewer.isAdmin -> {
+                        listeners += col.orderBy("timestamp", Query.Direction.DESCENDING)
+                            .addSnapshotListener { snapshot, error ->
+                                if (error != null) {
+                                    trySend(Resource.Error(error.message ?: "Unknown error", error))
+                                    return@addSnapshotListener
+                                }
+                                val tasks = snapshot?.documents?.mapNotNull { doc ->
+                                    doc.toTaskOrNull()
+                                }.orEmpty()
+                                trySend(Resource.Success(tasks))
+                            }
+                    }
+
+                    viewer.isManagerLike -> {
+                        val accessibleIds = accessibleTaskEmployeeIds(viewer)
+                        if (accessibleIds.isEmpty()) {
+                            trySend(Resource.Success(emptyList()))
+                            return@collectLatest
+                        }
+
+                        val chunkResults = mutableMapOf<Int, List<Task>>()
+                        accessibleIds.chunked(10).forEachIndexed { index, chunk ->
+                            listeners += col.whereIn("assignedTo", chunk)
+                                .addSnapshotListener { snapshot, error ->
+                                    if (error != null) {
+                                        trySend(Resource.Error(error.message ?: "Unknown error", error))
+                                        return@addSnapshotListener
+                                    }
+                                    chunkResults[index] = snapshot?.documents?.mapNotNull { doc ->
+                                        doc.toTaskOrNull()
+                                    }.orEmpty()
+                                    val merged = chunkResults.values
+                                        .flatten()
+                                        .associateBy(Task::id)
+                                        .values
+                                    trySend(Resource.Success(sortTasks(merged)))
+                                }
+                        }
+                    }
+
+                    else -> {
+                        listeners += col.whereEqualTo("assignedTo", viewer.id)
+                            .orderBy("timestamp", Query.Direction.DESCENDING)
+                            .addSnapshotListener { snapshot, error ->
+                                if (error != null) {
+                                    trySend(Resource.Error(error.message ?: "Unknown error", error))
+                                    return@addSnapshotListener
+                                }
+                                val tasks = snapshot?.documents?.mapNotNull { doc ->
+                                    doc.toTaskOrNull()
+                                }.orEmpty()
+                                trySend(Resource.Success(tasks))
+                            }
+                    }
+                }
             }
-            val tasks = snapshot?.documents?.mapNotNull { doc ->
-                doc.toTaskOrNull()
-            }.orEmpty()
-            trySend(Resource.Success(tasks))
         }
-        awaitClose { listener.remove() }
+        awaitClose {
+            listeners.forEach { it.remove() }
+            job.cancel()
+        }
     }
 
     suspend fun getTaskById(id: String): Resource<Task> {
@@ -459,7 +604,13 @@ class TaskDataSource @Inject constructor(
             val doc = col.document(id).get().await()
             val task = doc.toTaskOrNull()
                 ?: return Resource.Error("Task not found")
-            val allowed = viewer.isAdmin || task.assignedBy == viewer.id || task.assignedTo == viewer.id
+            val allowed = viewer.isAdmin ||
+                task.assignedBy == viewer.id ||
+                task.assignedTo == viewer.id ||
+                (
+                    viewer.isManagerLike &&
+                        task.assignedTo in accessibleTaskEmployeeIds(viewer)
+                    )
             if (!allowed) Resource.Error("Access denied") else Resource.Success(task)
         } catch (e: Exception) {
             Resource.Error("Failed to load task: ${e.message}", e)
@@ -474,7 +625,7 @@ class TaskDataSource @Inject constructor(
             val assignee = employeeDataSource.getEmployeeById(task.assignedTo).getOrNull()
                 ?: return Resource.Error("Assignee not found")
 
-            if (!viewer.isAdmin && viewer.isManagerLike && assignee.effectiveLeaderId != viewer.id) {
+            if (!viewer.isAdmin && viewer.isManagerLike && assignee.id !in accessibleTaskEmployeeIds(viewer)) {
                 return Resource.Error("Managers can assign tasks only to their employees")
             }
 
@@ -483,6 +634,16 @@ class TaskDataSource @Inject constructor(
                 assignedByName = viewer.name
             )
             val docRef = col.add(payload.toFirestoreMap()).await()
+            db.waitForPendingWrites().await()
+            if (assignee.id != viewer.id) {
+                notificationDataSource.createTaskAssignmentNotification(
+                    assigneeId = assignee.id,
+                    assignedBy = viewer.id,
+                    assignedByName = viewer.name,
+                    taskId = docRef.id,
+                    taskTitle = payload.title
+                )
+            }
             Resource.Success(docRef.id)
         } catch (e: Exception) {
             Resource.Error("Failed to add task: ${e.message}", e)
@@ -499,10 +660,13 @@ class TaskDataSource @Inject constructor(
             if (!viewer.isAdmin && viewer.isManagerLike) {
                 val assignee = employeeDataSource.getEmployeeById(task.assignedTo).getOrNull()
                     ?: return Resource.Error("Assignee not found")
-                if (assignee.effectiveLeaderId != viewer.id) return Resource.Error("Managers can assign tasks only to their employees")
+                if (assignee.id !in accessibleTaskEmployeeIds(viewer)) {
+                    return Resource.Error("Managers can assign tasks only to their employees")
+                }
             }
 
             col.document(task.id).update(task.copy(assignedBy = existing.assignedBy, assignedByName = existing.assignedByName).toFirestoreMap()).await()
+            db.waitForPendingWrites().await()
             Resource.Success(Unit)
         } catch (e: Exception) {
             Resource.Error("Failed to update task: ${e.message}", e)
@@ -522,6 +686,7 @@ class TaskDataSource @Inject constructor(
                     "updatedAt" to com.google.firebase.Timestamp.now()
                 )
             ).await()
+            db.waitForPendingWrites().await()
             Resource.Success(Unit)
         } catch (e: Exception) {
             Resource.Error("Failed to update task status: ${e.message}", e)
@@ -536,6 +701,7 @@ class TaskDataSource @Inject constructor(
             if (!allowed) return Resource.Error("Access denied")
 
             col.document(id).delete().await()
+            db.waitForPendingWrites().await()
             Resource.Success(Unit)
         } catch (e: Exception) {
             Resource.Error("Failed to delete task: ${e.message}", e)

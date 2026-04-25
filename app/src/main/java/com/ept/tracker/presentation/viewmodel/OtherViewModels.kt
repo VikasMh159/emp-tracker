@@ -10,9 +10,11 @@ import com.ept.tracker.domain.model.PerformanceEvaluation
 import com.ept.tracker.domain.model.Task
 import com.ept.tracker.domain.model.TaskPriority
 import com.ept.tracker.domain.model.TaskStatus
+import com.ept.tracker.domain.model.accessibleEmployeeIds
 import com.ept.tracker.domain.model.canAssignTasks
 import com.ept.tracker.domain.model.effectiveLeaderId
 import com.ept.tracker.domain.model.isAdmin
+import com.ept.tracker.domain.model.isEffectiveTeamLeader
 import com.ept.tracker.domain.model.isManagerLike
 import com.ept.tracker.domain.repository.AuthRepository
 import com.ept.tracker.domain.repository.Resource
@@ -20,7 +22,6 @@ import com.ept.tracker.domain.usecase.AddEvaluationUseCase
 import com.ept.tracker.domain.usecase.AddTaskUseCase
 import com.ept.tracker.domain.usecase.DeleteTaskUseCase
 import com.ept.tracker.domain.usecase.GenerateReportUseCase
-import com.ept.tracker.domain.usecase.GetAllEvaluationsUseCase
 import com.ept.tracker.domain.usecase.GetAllTasksUseCase
 import com.ept.tracker.domain.usecase.GetAnalyticsDashboardUseCase
 import com.ept.tracker.domain.usecase.GetCurrentUserUseCase
@@ -68,8 +69,7 @@ class TaskListViewModel @Inject constructor(
     private val allTasks = MutableStateFlow<List<Task>>(emptyList())
     private val allEmployees = MutableStateFlow<List<Employee>>(emptyList())
 
-    fun filterTasks(): List<Task> {
-        val state = _uiState.value
+    private fun filterTasks(state: TaskListUiState = _uiState.value): List<Task> {
         val roleByEmployeeId = allEmployees.value.associateBy(Employee::id)
         val scopedTasks = when {
             state.currentUser?.isAdmin == true -> allTasks.value
@@ -126,11 +126,17 @@ class TaskListViewModel @Inject constructor(
     }
 
     fun onStatusFilterChange(status: TaskStatus?) {
-        _uiState.update { it.copy(statusFilter = status, tasks = filterTasks()) }
+        _uiState.update { state ->
+            val updatedState = state.copy(statusFilter = status)
+            updatedState.copy(tasks = filterTasks(updatedState))
+        }
     }
 
     fun onRoleFilterChange(role: com.ept.tracker.domain.model.UserRole?) {
-        _uiState.update { it.copy(roleFilter = role, tasks = filterTasks()) }
+        _uiState.update { state ->
+            val updatedState = state.copy(roleFilter = role)
+            updatedState.copy(tasks = filterTasks(updatedState))
+        }
     }
 
     fun updateStatus(taskId: String, newStatus: TaskStatus) {
@@ -170,7 +176,10 @@ class TaskFormViewModel @Inject constructor(
         return when {
             user == null -> emptyList()
             user.isAdmin -> assignableProfiles
-            user.canAssignTasks -> assignableProfiles.filter { it.effectiveLeaderId == user.id }
+            user.canAssignTasks -> {
+                val accessibleIds = user.accessibleEmployeeIds(activeProfiles)
+                assignableProfiles.filter { it.id in accessibleIds }
+            }
             else -> emptyList()
         }
     }
@@ -241,8 +250,10 @@ class TaskFormViewModel @Inject constructor(
 
             _uiState.update { it.copy(isLoading = true) }
             val deadline = try {
-                if (state.deadlineDateText.isNotBlank() && state.deadlineTimeText.isNotBlank()) {
-                    LocalDateTime.parse("${state.deadlineDateText}T${state.deadlineTimeText}")
+                if (state.deadlineDateText.isNotBlank()) {
+                    val timeText = state.deadlineTimeText.ifBlank { "23:59:00" }
+                        .let { if (it.length == 5) "$it:00" else it }
+                    LocalDateTime.parse("${state.deadlineDateText}T$timeText")
                 } else {
                     null
                 }
@@ -317,6 +328,9 @@ class TaskFormViewModel @Inject constructor(
                 "priority" -> it.copy(priority = TaskPriority.entries.firstOrNull { option ->
                     option.name.equals(value, ignoreCase = true) || option.displayName.equals(value, ignoreCase = true)
                 } ?: TaskPriority.MEDIUM)
+                "status" -> it.copy(status = TaskStatus.entries.firstOrNull { option ->
+                    option.name.equals(value, ignoreCase = true) || option.displayName.equals(value, ignoreCase = true)
+                } ?: TaskStatus.PENDING)
                 "assignedDate" -> it.copy(assignedDateText = value)
                 "deadline" -> it.copy(deadlineDateText = value, deadlineError = null)
                 else -> it
@@ -473,16 +487,44 @@ class PerformanceViewModel @Inject constructor(
 
 @HiltViewModel
 class AnalyticsViewModel @Inject constructor(
-    private val getDashboardUseCase: GetAnalyticsDashboardUseCase
+    private val getDashboardUseCase: GetAnalyticsDashboardUseCase,
+    getCurrentUserUseCase: GetCurrentUserUseCase
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AnalyticsUiState())
     val uiState: StateFlow<AnalyticsUiState> = _uiState.asStateFlow()
 
-    init { loadDashboard() }
+    init {
+        getCurrentUserUseCase().onEach { user ->
+            _uiState.update {
+                it.copy(
+                    currentUser = user,
+                    canViewAnalytics = user?.accessRole?.canViewAnalytics == true
+                )
+            }
+            if (user?.accessRole?.canViewAnalytics == true) {
+                loadDashboard()
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        performanceMetrics = emptyList(),
+                        leaderboard = emptyList(),
+                        roleDistribution = emptyList(),
+                        employeeRoleDistribution = emptyList(),
+                        staffRoleDistribution = emptyList(),
+                        totalUsers = 0,
+                        totalCompletedTasks = 0,
+                        error = if (user == null) null else "Analytics is available only to staff roles."
+                    )
+                }
+            }
+        }.launchIn(viewModelScope)
+    }
 
     fun loadDashboard() {
         viewModelScope.launch {
+            if (!_uiState.value.canViewAnalytics) return@launch
             _uiState.update { it.copy(isLoading = true, error = null) }
             try {
                 val dashboard = getDashboardUseCase.getStatsDashboard(limit = 5)
@@ -493,8 +535,11 @@ class AnalyticsViewModel @Inject constructor(
                         performanceMetrics = dashboard.getOrNull()?.performanceMetrics.orEmpty(),
                         leaderboard = dashboard.getOrNull()?.leaderboard.orEmpty(),
                         roleDistribution = dashboard.getOrNull()?.roleDistribution.orEmpty(),
+                        employeeRoleDistribution = dashboard.getOrNull()?.employeeRoleDistribution.orEmpty(),
+                        staffRoleDistribution = dashboard.getOrNull()?.staffRoleDistribution.orEmpty(),
                         totalUsers = dashboard.getOrNull()?.totalUsers ?: 0,
-                        totalCompletedTasks = dashboard.getOrNull()?.totalCompletedTasks ?: 0
+                        totalCompletedTasks = dashboard.getOrNull()?.totalCompletedTasks ?: 0,
+                        error = (dashboard as? Resource.Error)?.message
                     )
                 }
             } catch (e: Exception) {
@@ -508,8 +553,7 @@ class AnalyticsViewModel @Inject constructor(
 class DashboardViewModel @Inject constructor(
     getCurrentUserUseCase: GetCurrentUserUseCase,
     getEmployeesUseCase: GetEmployeesUseCase,
-    getAllTasksUseCase: GetAllTasksUseCase,
-    getAllEvaluationsUseCase: GetAllEvaluationsUseCase
+    getAllTasksUseCase: GetAllTasksUseCase
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DashboardUiState())
@@ -523,9 +567,7 @@ class DashboardViewModel @Inject constructor(
         com.ept.tracker.domain.model.UserRole.EMPLOYEE -> employees.filter {
             it.id == currentUser.id
         }
-        else -> employees.filter {
-            it.id == currentUser?.id || it.effectiveLeaderId == currentUser?.id
-        }
+        else -> employees
     }
 
     private fun rbacTasks(
@@ -547,27 +589,22 @@ class DashboardViewModel @Inject constructor(
         combine(
             getCurrentUserUseCase(),
             getEmployeesUseCase(EmployeeFilter()),
-            getAllTasksUseCase(),
-            getAllEvaluationsUseCase()
-        ) { currentUser, employeesResource, tasksResource, evaluationsResource ->
-            DashboardSourceBundle(currentUser, employeesResource, tasksResource, evaluationsResource)
+            getAllTasksUseCase()
+        ) { currentUser, employeesResource, tasksResource ->
+            DashboardSourceBundle(currentUser, employeesResource, tasksResource)
         }.onEach { bundle ->
             val currentUser = bundle.currentUser
             val employeesResource = bundle.employees
             val tasksResource = bundle.tasks
-            val evaluationsResource = bundle.evaluations
             val isLoading = employeesResource is Resource.Loading ||
-                tasksResource is Resource.Loading ||
-                evaluationsResource is Resource.Loading
+                tasksResource is Resource.Loading
             val error = listOfNotNull(
                 (employeesResource as? Resource.Error)?.message,
-                (tasksResource as? Resource.Error)?.message,
-                (evaluationsResource as? Resource.Error)?.message
+                (tasksResource as? Resource.Error)?.message
             ).firstOrNull()
 
             val employees = (employeesResource as? Resource.Success)?.data.orEmpty()
             val tasks = (tasksResource as? Resource.Success)?.data.orEmpty()
-            val evaluations = (evaluationsResource as? Resource.Success)?.data.orEmpty()
             val scopedEmployees = rbacEmployees(currentUser, employees)
             val scopedTasks = rbacTasks(currentUser, scopedEmployees, tasks)
             val currentUserId = currentUser?.id.orEmpty()
@@ -583,7 +620,7 @@ class DashboardViewModel @Inject constructor(
                 it.accessRole == com.ept.tracker.domain.model.UserRole.EMPLOYEE && it.managerId in teamLeaderIds
             }
             val totalWorkingEmployees = directEmployees.size + employeesUnderLeaders
-            val teamCount = scopedEmployees.size
+            val teamCount = scopedEmployees.count { it.isEffectiveTeamLeader }
 
             val doneCount = scopedTasks.count { it.status == TaskStatus.COMPLETED }
             val pendingCount = scopedTasks.count { it.status != TaskStatus.COMPLETED }
@@ -594,23 +631,28 @@ class DashboardViewModel @Inject constructor(
                 0f
             }
 
-            val latestRatings = evaluations
-                .groupBy { it.employeeId }
-                .mapValues { (_, items) ->
-                    items.maxByOrNull { it.evaluatedAt ?: LocalDateTime.parse("1970-01-01T00:00:00") }?.overallRating ?: 0f
+            val completionRatingByEmployee = scopedTasks
+                .groupBy { it.assignedTo }
+                .mapValues { (_, employeeTasks) ->
+                    val completed = employeeTasks.count { it.status == TaskStatus.COMPLETED }
+                    if (employeeTasks.isEmpty()) 0f else (completed.toFloat() / employeeTasks.size.toFloat() * 5f)
                 }
 
-            val topPerformers = scopedEmployees.map { employee ->
+            val topPerformers = scopedEmployees
+                .filter { it.accessRole == com.ept.tracker.domain.model.UserRole.EMPLOYEE }
+                .map { employee ->
                 DashboardPerformer(
                     employeeId = employee.id,
                     name = employee.name,
                     role = employee.accessRole,
-                    rating = latestRatings[employee.id] ?: 0f
+                    roleName = employee.role.ifBlank { employee.accessRole.displayName },
+                    department = employee.department,
+                    rating = completionRatingByEmployee[employee.id] ?: 0f
                 )
             }.sortedWith(
                 compareByDescending<DashboardPerformer> { it.rating }
                     .thenBy { it.name }
-            ).take(10)
+            ).take(5)
 
             _uiState.update {
                 it.copy(
@@ -636,8 +678,7 @@ class DashboardViewModel @Inject constructor(
 private data class DashboardSourceBundle(
     val currentUser: Employee?,
     val employees: Resource<List<Employee>>,
-    val tasks: Resource<List<Task>>,
-    val evaluations: Resource<List<PerformanceEvaluation>>
+    val tasks: Resource<List<Task>>
 )
 
 @HiltViewModel
@@ -649,6 +690,7 @@ class ReportViewModel @Inject constructor(
     val uiState: StateFlow<ReportUiState> = _uiState.asStateFlow()
 
     fun onDepartmentChange(dept: Department?) = _uiState.update { it.copy(selectedDepartment = dept) }
+    fun onExportFormatChange(format: String) = _uiState.update { it.copy(exportFormat = format) }
     fun onStartDateChange(v: String) = _uiState.update { it.copy(startDateText = v) }
     fun onEndDateChange(v: String) = _uiState.update { it.copy(endDateText = v) }
     fun onMinRatingChange(v: Float) = _uiState.update { it.copy(minRating = v) }
@@ -668,7 +710,8 @@ class ReportViewModel @Inject constructor(
                     try { LocalDate.parse(it) } catch (_: Exception) { null }
                 },
                 minRating = state.minRating,
-                maxRating = state.maxRating
+                maxRating = state.maxRating,
+                format = state.exportFormat
             )
 
             val result = generateReportUseCase(filter)

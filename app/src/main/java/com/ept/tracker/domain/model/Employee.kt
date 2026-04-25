@@ -5,6 +5,28 @@ import kotlinx.datetime.LocalDateTime
 
 enum class Gender { Male, Female, Other }
 
+enum class AttendanceStatus(
+    val firestoreValue: String,
+    val displayName: String
+) {
+    PRESENT("present", "Present"),
+    LATE("late", "Late"),
+    ABSENT("absent", "Absent"),
+    HALF_DAY("half day", "Half Day");
+
+    companion object {
+        fun fromValue(value: String): AttendanceStatus {
+            val normalized = value.trim().lowercase().replace("_", " ").replace("-", " ")
+            return entries.firstOrNull { status ->
+                status.firestoreValue == normalized ||
+                    status.displayName.lowercase() == normalized ||
+                    status.name.lowercase().replace("_", " ") == normalized ||
+                    status.firestoreValue.replace(" ", "") == normalized.replace(" ", "")
+            } ?: PRESENT
+        }
+    }
+}
+
 enum class RbacRole { admin, employee }
 
 data class Employee(
@@ -24,6 +46,7 @@ data class Employee(
     val profileImageUrl: String? = null,
     val avatar: String = "",
     val rbacRole: RbacRole = accessRole.toRbacRole(),
+    val attendanceStatus: AttendanceStatus = AttendanceStatus.PRESENT,
     val isActive: Boolean = true,
     val createdAt: LocalDateTime? = null,
     val updatedAt: LocalDateTime? = null
@@ -51,3 +74,44 @@ fun UserRole.toRbacRole(): RbacRole = when (this) {
     UserRole.ADMIN -> RbacRole.admin
     else -> RbacRole.employee
 }
+
+fun Employee.accessibleEmployeeIds(employees: List<Employee>): Set<String> {
+    if (isAdmin) {
+        return employees
+            .map(Employee::id)
+            .filter { it.isNotBlank() }
+            .toSet() + id
+    }
+    if (!isManagerLike) return setOf(id)
+
+    val queue = ArrayDeque<String>()
+    val accessible = mutableSetOf<String>()
+
+    if (id.isNotBlank()) {
+        queue.add(id)
+        accessible.add(id)
+    }
+
+    while (queue.isNotEmpty()) {
+        val currentId = queue.removeFirst()
+        employees
+            .asSequence()
+            .filter { employee ->
+                employee.id.isNotBlank() &&
+                    (
+                        employee.managerId == currentId ||
+                            employee.leaderId == currentId
+                        )
+            }
+            .forEach { employee ->
+                if (accessible.add(employee.id)) {
+                    queue.add(employee.id)
+                }
+            }
+    }
+
+    return accessible
+}
+
+fun Employee.canAccessEmployee(targetId: String, employees: List<Employee>): Boolean =
+    targetId in accessibleEmployeeIds(employees)

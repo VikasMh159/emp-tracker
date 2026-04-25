@@ -89,7 +89,7 @@ private val LightColorScheme = lightColorScheme(
     surfaceVariant = EptColors.SurfaceVariantLight,
     onSurfaceVariant = EptColors.OnSurfaceVariantLight,
     outline = EptColors.OutlineLight,
-    outlineVariant = Color(0xFFF1F5F9)
+    outlineVariant = Color(0xFFE5E7EB)
 )
 
 private val DarkColorScheme = darkColorScheme(

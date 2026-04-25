@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.text.ClickableText
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,7 +34,6 @@ import androidx.compose.material.icons.automirrored.filled.Assignment
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Analytics
-import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Groups
@@ -40,12 +41,18 @@ import androidx.compose.material.icons.filled.HowToReg
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NoteAlt
 import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -75,6 +82,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.draw.rotate
@@ -87,16 +95,19 @@ import com.ept.tracker.domain.model.UserRole
 import com.ept.tracker.presentation.navigation.Screen
 import com.ept.tracker.presentation.state.DashboardPerformer
 import com.ept.tracker.presentation.state.UiState
+import com.ept.tracker.presentation.ui.components.DepartmentBadge
 import com.ept.tracker.presentation.ui.components.ErrorBanner
 import com.ept.tracker.presentation.ui.components.EptTextField
 import com.ept.tracker.presentation.ui.components.EmployeeAvatar
 import com.ept.tracker.presentation.ui.components.ListItemCard
 import com.ept.tracker.presentation.ui.components.LoadingOverlay
+import com.ept.tracker.presentation.ui.components.EptTopBar
 import com.ept.tracker.presentation.ui.components.ScreenHeaderCard
 import com.ept.tracker.presentation.ui.components.SectionHeader
 import com.ept.tracker.presentation.ui.components.StatCard
 import com.ept.tracker.presentation.viewmodel.AuthViewModel
 import com.ept.tracker.presentation.viewmodel.DashboardViewModel
+import com.ept.tracker.presentation.viewmodel.NotificationViewModel
 import kotlinx.coroutines.delay
 
 @Composable
@@ -165,12 +176,6 @@ fun SplashScreen(
                     style = MaterialTheme.typography.headlineMedium,
                     textAlign = TextAlign.Center
                 )
-                Text(
-                    text = "Role-based access for admins, managers, and employees.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
             }
         }
     }
@@ -191,7 +196,7 @@ fun RoleSelectScreen(
         ) {
             ScreenHeaderCard(
                 title = "Select role",
-                subtitle = "Choose the role you want to use for this login session.",
+                subtitle = "",
                 eyebrow = "Authentication"
             )
 
@@ -216,15 +221,6 @@ fun RoleSelectScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(role.displayName, style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            text = when {
-                                role == UserRole.ADMIN -> "Full access across users, tasks, reports, and system views."
-                                role.isManagerLike -> "Manage team users, assign tasks to your team, and view team reports."
-                                else -> "View your assigned tasks and update progress."
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }
@@ -288,12 +284,6 @@ fun LoginScreen(
                             style = MaterialTheme.typography.headlineMedium,
                             textAlign = TextAlign.Center
                         )
-                        Text(
-                            text = "Role must match the Firestore user profile before access is granted.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
                     }
 
                     Card(
@@ -309,11 +299,6 @@ fun LoginScreen(
                                 .padding(horizontal = 24.dp, vertical = 28.dp),
                             verticalArrangement = Arrangement.spacedBy(18.dp)
                         ) {
-                            Text(
-                                text = "Selected role: ${selectedRole.displayName}",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
                             EptTextField(
                                 value = uiState.email,
                                 onValueChange = viewModel::onEmailChange,
@@ -378,10 +363,11 @@ fun DashboardScreen(
     val viewModel: DashboardViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsState()
     val user = uiState.currentUser ?: currentUser
-    val primaryCardLabel = if (user?.accessRole == UserRole.EMPLOYEE) "Performance" else "Teams"
     var isRinging by remember { mutableStateOf(false) }
     val bellRotation by animateFloatAsState(targetValue = if (isRinging) 18f else 0f, label = "bell_rotation")
     val userRole = user?.accessRole?.displayName ?: "Workspace"
+    val isStaffUser = user?.accessRole?.isManagerLike == true
+    val canViewReports = user?.accessRole?.canViewReports == true
 
     if (isRinging) {
         LaunchedEffect(Unit) {
@@ -403,7 +389,7 @@ fun DashboardScreen(
                 item {
                     ScreenHeaderCard(
                         title = "Hello, ${user?.name?.substringBefore(" ") ?: "there"}",
-                        subtitle = "Signed in as $userRole",
+                        subtitle = userRole,
                         eyebrow = userRole,
                         trailing = {
                             Surface(
@@ -413,6 +399,7 @@ fun DashboardScreen(
                                 IconButton(
                                     onClick = {
                                         isRinging = true
+                                        onNavigate(Screen.Notifications.route)
                                     }
                                 ) {
                                     Icon(
@@ -436,118 +423,74 @@ fun DashboardScreen(
                             label = "Tasks",
                             value = uiState.tasksCount.toString(),
                             icon = Icons.Default.TaskAlt,
-                            modifier = Modifier.weight(1f)
-                        )
-                        StatCard(
-                            label = "Teams",
-                            value = uiState.teamCount.toString(),
-                            icon = Icons.Default.Groups,
-                            modifier = Modifier.weight(1f)
-                        )
-                        StatCard(
-                            label = "Done",
-                            value = uiState.doneCount.toString(),
-                            icon = Icons.Default.Assessment,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        DashboardActionCard(
-                            item = DashboardItem(
-                                title = primaryCardLabel,
-                                subtitle = if (user?.accessRole == UserRole.EMPLOYEE) {
-                                    "View your score."
-                                } else {
-                                    "View team structure."
-                                },
-                                icon = Icons.Default.Groups,
-                                accent = MaterialTheme.colorScheme.primary
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(164.dp),
-                            onClick = {
-                                val employeeId = user?.id
-                                if (user?.accessRole == UserRole.EMPLOYEE && !employeeId.isNullOrBlank()) onNavigate(Screen.Performance.createRoute(employeeId))
-                                else onNavigate(Screen.EmployeeSection.createRoute("teams"))
-                            }
-                        )
-                        DashboardActionCard(
-                            item = DashboardItem(
-                                title = "Tasks",
-                                subtitle = "Track assigned work.",
-                                icon = Icons.Default.TaskAlt,
-                                accent = MaterialTheme.colorScheme.secondary
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(164.dp),
+                            modifier = Modifier.weight(1f),
                             onClick = { onNavigate(Screen.TaskList.route) }
                         )
-                    }
-                }
-
-                item { SectionHeader("Tasks summary") }
-                item {
-                    ListItemCard(modifier = Modifier.fillMaxWidth().height(260.dp)) {
-                        Surface(
-                            modifier = Modifier.fillMaxSize(),
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surface
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxSize().padding(24.dp),
-                                verticalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text("Task Intelligence", style = MaterialTheme.typography.headlineSmall)
-                                        Text("Completion Rate ${(uiState.completionRate * 100f).toInt()}%", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Icon(Icons.AutoMirrored.Filled.TrendingUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                }
-                                LinearProgressIndicator(
-                                    progress = { uiState.completionRate.coerceIn(0f, 1f) },
-                                    modifier = Modifier.fillMaxWidth().height(16.dp),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    trackColor = MaterialTheme.colorScheme.surface
-                                )
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Pending ${uiState.pendingCount}", style = MaterialTheme.typography.titleSmall)
-                                    Text("Active ${uiState.activeCount}", style = MaterialTheme.typography.titleSmall)
-                                    Text("Done ${uiState.doneCount}", style = MaterialTheme.typography.titleSmall)
+                        StatCard(
+                            label = if (user?.accessRole == UserRole.EMPLOYEE) "Attendance" else "Teams",
+                            value = if (user?.accessRole == UserRole.EMPLOYEE) uiState.doneCount.toString() else uiState.teamCount.toString(),
+                            icon = Icons.Default.Groups,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                if (user?.accessRole == UserRole.EMPLOYEE) {
+                                    onNavigate(Screen.Attendance.route)
+                                } else {
+                                    onNavigate(Screen.EmployeeSection.createRoute("teams"))
                                 }
                             }
-                        }
+                        )
                     }
                 }
 
-                if (uiState.topPerformers.isEmpty()) {
+                item {
+                    DashboardSectionCard(
+                        title = "Tasks Overview",
+                        subtitle = "",
+                        icon = Icons.Default.TaskAlt
+                    ) {
+                        TaskOverviewSummary(
+                            completionRate = uiState.completionRate,
+                            completedCount = uiState.doneCount,
+                            totalCount = uiState.tasksCount
+                        )
+                    }
+                }
+
+                if (!isStaffUser) {
                     item {
-                        ListItemCard {
-                            Text("No performer data available yet.", style = MaterialTheme.typography.bodyLarge)
+                        DashboardSectionCard(
+                            title = "My Work",
+                            subtitle = "",
+                            icon = Icons.Default.Star
+                        ) {
+                            Text(
+                                "${uiState.doneCount}/${uiState.tasksCount} tasks completed",
+                                style = MaterialTheme.typography.titleLarge
+                            )
+                        }
+                    }
+                } else if (uiState.topPerformers.isEmpty()) {
+                    item {
+                        DashboardSectionCard(
+                            title = "Top Performance",
+                            subtitle = "",
+                            icon = Icons.Default.Star
+                        ) {
+                            Text("No ratings yet.", style = MaterialTheme.typography.bodyLarge)
                         }
                     }
                 } else {
                     item {
-                        ListItemCard {
-                            Text("Performance", style = MaterialTheme.typography.titleLarge)
-                            Text(
-                                "Swipe sideways to see more. First three cards are visible first.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        DashboardSectionCard(
+                            title = "Top Performance",
+                            subtitle = "",
+                            icon = Icons.Default.Star
+                        ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                uiState.topPerformers.forEachIndexed { index, performer ->
+                                uiState.topPerformers.take(5).forEachIndexed { index, performer ->
                                     DashboardLeaderboardRow(
                                         rank = index + 1,
                                         performer = performer,
@@ -560,10 +503,6 @@ fun DashboardScreen(
                 }
 
                 item {
-                    SectionHeader("Team overview")
-                }
-
-                item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -571,31 +510,71 @@ fun DashboardScreen(
                         DashboardActionCard(
                             item = DashboardItem(
                                 title = "Attendance",
-                                subtitle = "Open attendance tools.",
+                                subtitle = if (user?.accessRole?.canManageUsers == true) "Manage sheet" else "My register",
                                 icon = Icons.Default.HowToReg,
                                 accent = MaterialTheme.colorScheme.tertiary
                             ),
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).height(132.dp),
                             onClick = { onNavigate(Screen.Attendance.route) }
                         )
                         DashboardActionCard(
                             item = DashboardItem(
-                                title = "Reports",
-                                subtitle = "Open reports and exports.",
+                                title = if (canViewReports) "Reports" else "Profile",
+                                subtitle = if (canViewReports) "Exports" else "Profile",
                                 icon = Icons.Default.NoteAlt,
                                 accent = MaterialTheme.colorScheme.primary
                             ),
-                            modifier = Modifier.weight(1f),
-                            onClick = { onNavigate(Screen.Reports.route) }
+                            modifier = Modifier.weight(1f).height(132.dp),
+                            onClick = {
+                                onNavigate(if (canViewReports) Screen.Reports.route else Screen.Profile.route)
+                            }
                         )
                     }
                 }
 
                 uiState.error?.let { message ->
-                    item { ErrorBanner(message = message) }
+                    if (!message.isAccessDeniedMessage()) {
+                        item { ErrorBanner(message = message) }
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TaskOverviewSummary(
+    completionRate: Float,
+    completedCount: Int,
+    totalCount: Int
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "$completedCount of $totalCount tasks completed",
+                style = MaterialTheme.typography.bodyLarge
+            )
+            Text(
+                text = "${(completionRate * 100f).toInt()}%",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        LinearProgressIndicator(
+            progress = { completionRate.coerceIn(0f, 1f) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(10.dp)
+        )
+        Text(
+            text = "This rate is calculated from all accessible tasks in one combined overview.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -607,6 +586,34 @@ fun ProfileScreen(
     val viewModel: AuthViewModel = hiltViewModel()
     val securityEnabled by viewModel.securityEnabled.collectAsState()
     val alertsEnabled by viewModel.alertsEnabled.collectAsState()
+    var showLogoutDialog by remember { mutableStateOf(false) }
+    val user = currentUser
+
+    if (showLogoutDialog) {
+        AlertDialog(
+            onDismissRequest = { showLogoutDialog = false },
+            title = { Text("Logout") },
+            text = { Text("Are you sure you want to logout?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showLogoutDialog = false
+                        viewModel.logout()
+                        onLogout()
+                    }
+                ) {
+                    Text("Yes", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLogoutDialog = false }) {
+                    Text("No")
+                }
+            },
+            shape = RoundedCornerShape(18.dp)
+        )
+    }
+
     Scaffold { padding ->
         Column(
             modifier = Modifier
@@ -617,69 +624,150 @@ fun ProfileScreen(
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             ScreenHeaderCard(
-                title = currentUser?.name ?: "Profile",
-                subtitle = currentUser?.email.orEmpty(),
-                eyebrow = "Account"
+                title = user?.name ?: "Profile",
+                subtitle = buildString {
+                    append(viewModel.roleLabel(user?.accessRole))
+                    user?.email?.takeIf { it.isNotBlank() }?.let {
+                        append(" | ")
+                        append(it)
+                    }
+                },
+                eyebrow = "Account",
+                trailing = {
+                    EmployeeAvatar(
+                        name = user?.name ?: "Profile",
+                        imageUrl = user?.profileImageUrl ?: user?.avatar,
+                        size = 64.dp
+                    )
+                }
             )
 
             ListItemCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    EmployeeAvatar(
-                        name = currentUser?.name ?: "Profile",
-                        imageUrl = currentUser?.profileImageUrl ?: currentUser?.avatar,
-                        size = 72.dp
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(currentUser?.name ?: "Profile", style = MaterialTheme.typography.headlineSmall)
-                        Text(
-                            viewModel.roleLabel(currentUser?.accessRole),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                        ) {
+                            EmployeeAvatar(
+                                name = user?.name ?: "Profile",
+                                imageUrl = user?.profileImageUrl ?: user?.avatar,
+                                size = 76.dp
+                            )
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = user?.name ?: "Profile",
+                                style = MaterialTheme.typography.headlineSmall,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                viewModel.roleLabel(user?.accessRole),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                textAlign = TextAlign.Center
+                            )
+                            user?.department?.let { DepartmentBadge(it) }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (user?.isActive == true) {
+                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                                } else {
+                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
+                                }
+                            ) {
+                                Text(
+                                    if (user?.isActive == true) "Active Account" else "Inactive Account",
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (user?.isActive == true) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        ProfileMetricCard(
+                            label = "Employee ID",
+                            value = user?.employeeId.orEmpty().ifBlank { "-" },
+                            icon = Icons.Default.Badge,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
                         )
-                        Text(
-                            currentUser?.department?.displayName ?: "No department assigned",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        ProfileMetricCard(
+                            label = "Joined",
+                            value = user?.joiningDate?.toString().orEmpty().ifBlank { "-" },
+                            icon = Icons.Default.CalendarMonth,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
                         )
                     }
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                StatCard(
-                    label = "Employee ID",
-                    value = currentUser?.employeeId.orEmpty().ifBlank { "-" },
-                    icon = Icons.Default.Person,
-                    modifier = Modifier.weight(1f)
-                )
-                StatCard(
-                    label = "Manager ID",
-                    value = currentUser?.managerId ?: "-",
-                    icon = Icons.Default.Groups,
-                    modifier = Modifier.weight(1f)
-                )
+            ListItemCard {
+                Text("Contact & Access", style = MaterialTheme.typography.titleLarge)
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ProfileInfoRow(
+                        icon = Icons.Default.Person,
+                        label = "Email",
+                        value = user?.email.orEmpty().ifBlank { "-" }
+                    )
+                    ProfileInfoRow(
+                        icon = Icons.Default.Phone,
+                        label = "Contact",
+                        value = user?.contact.orEmpty().ifBlank { "-" }
+                    )
+                    ProfileInfoRow(
+                        icon = Icons.Default.Groups,
+                        label = "Manager / Leader",
+                        value = user?.managerId?.takeIf { it.isNotBlank() }
+                            ?: user?.leaderId?.takeIf { it.isNotBlank() }
+                            ?: "-"
+                    )
+                    ProfileInfoRow(
+                        icon = Icons.Default.CheckCircle,
+                        label = "Access Role",
+                        value = viewModel.roleLabel(user?.accessRole)
+                    )
+                }
             }
 
-            ListItemCard {
-                Text("Account Details", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    "Email: ${currentUser?.email.orEmpty()}",
-                    style = MaterialTheme.typography.bodyLarge
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                ProfileMetricCard(
+                    label = "Department",
+                    value = user?.department?.displayName ?: "-",
+                    icon = Icons.Default.Groups,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
                 )
-                Text(
-                    "Contact: ${currentUser?.contact.orEmpty().ifBlank { "-" }}",
-                    style = MaterialTheme.typography.bodyLarge
-                )
-                Text(
-                    "Access Role: ${viewModel.roleLabel(currentUser?.accessRole)}",
-                    style = MaterialTheme.typography.bodyLarge
+                ProfileMetricCard(
+                    label = "Team Lead",
+                    value = if (user?.isTeamLeader == true) "Yes" else "No",
+                    icon = Icons.Default.Star,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
                 )
             }
 
@@ -718,22 +806,266 @@ fun ProfileScreen(
             }
 
             Button(
-                onClick = {
-                    viewModel.logout()
-                    onLogout()
-                },
+                onClick = { showLogoutDialog = true },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 contentPadding = PaddingValues(vertical = 16.dp)
             ) {
-                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
                 Text("Logout")
             }
         }
     }
 }
+
+@Composable
+private fun ProfileMetricCard(
+    label: String,
+    value: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f),
+        border = BorderStroke(1.dp, SolidColor(MaterialTheme.colorScheme.outlineVariant))
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.padding(10.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+            Text(
+                value,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileInfoRow(
+    icon: ImageVector,
+    label: String,
+    value: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.padding(10.dp),
+                tint = MaterialTheme.colorScheme.primary
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                value,
+                style = MaterialTheme.typography.bodyLarge
+            )
+        }
+    }
+}
+
+@Composable
+fun NotificationScreen(
+    currentUser: Employee?,
+    onOpenTasks: () -> Unit,
+    onOpenReports: () -> Unit,
+    onOpenStats: () -> Unit,
+    onBack: () -> Unit
+) {
+    val viewModel: NotificationViewModel = hiltViewModel()
+    val uiState by viewModel.uiState.collectAsState()
+    val canOpenStaffTools = currentUser?.accessRole?.isManagerLike == true
+
+    LoadingOverlay(isLoading = uiState.isLoading) {
+        Scaffold(topBar = { EptTopBar(title = "Notifications", onBack = onBack) }) { padding ->
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                contentPadding = PaddingValues(bottom = 16.dp)
+            ) {
+                item {
+                    ScreenHeaderCard(
+                        title = "Notifications",
+                        subtitle = if (uiState.unreadCount > 0) {
+                            "${uiState.unreadCount} unread"
+                        } else {
+                            "All clear"
+                        },
+                        eyebrow = "Alerts"
+                    )
+                }
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        StatCard(
+                            label = "Unread",
+                            value = uiState.unreadCount.toString(),
+                            icon = Icons.Default.TaskAlt,
+                            modifier = Modifier.weight(1f),
+                            onClick = onOpenTasks
+                        )
+                        StatCard(
+                            label = "Total",
+                            value = uiState.notifications.size.toString(),
+                            icon = Icons.Default.NotificationsNone,
+                            modifier = Modifier.weight(1f),
+                            onClick = onOpenTasks
+                        )
+                    }
+                }
+                if (uiState.notifications.isEmpty() && !uiState.isLoading) {
+                    item {
+                        ListItemCard {
+                            Text("No notifications yet", style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                "Task alerts will appear here.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    items(uiState.notifications, key = { it.id }) { notification ->
+                        ListItemCard(
+                            onClick = {
+                                viewModel.markAsRead(notification.id)
+                                if (notification.taskId != null) onOpenTasks()
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        notification.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = if (notification.isRead) FontWeight.Normal else FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        notification.message,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        notification.type.displayName,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                if (!notification.isRead) {
+                                    IconButton(onClick = { viewModel.markAsRead(notification.id) }) {
+                                        Icon(Icons.Default.MarkEmailRead, contentDescription = "Mark as read")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        DashboardActionCard(
+                            item = DashboardItem(
+                                title = "Open Tasks",
+                                subtitle = "Review queue",
+                                icon = Icons.Default.TaskAlt,
+                                accent = MaterialTheme.colorScheme.primary
+                            ),
+                            modifier = Modifier.weight(1f).height(132.dp),
+                            onClick = onOpenTasks
+                        )
+                        DashboardActionCard(
+                            item = DashboardItem(
+                                title = if (canOpenStaffTools) "Open Reports" else "Open Tasks",
+                                subtitle = if (canOpenStaffTools) "Exports" else "Queue",
+                                icon = Icons.Default.NoteAlt,
+                                accent = MaterialTheme.colorScheme.secondary
+                            ),
+                            modifier = Modifier.weight(1f).height(132.dp),
+                            onClick = {
+                                if (canOpenStaffTools) onOpenReports() else onOpenTasks()
+                            }
+                        )
+                    }
+                }
+                if (canOpenStaffTools) item {
+                    DashboardSectionCard(
+                        title = "Analytics Shortcut",
+                        subtitle = "",
+                        icon = Icons.Default.Analytics
+                    ) {
+                        Button(
+                            onClick = onOpenStats,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            contentPadding = PaddingValues(vertical = 14.dp)
+                        ) {
+                            Text("Open Stats")
+                        }
+                    }
+                }
+                uiState.error?.let { message ->
+                    if (!message.isAccessDeniedMessage()) {
+                        item { ErrorBanner(message = message) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun String.isAccessDeniedMessage(): Boolean =
+    contains("access denied", ignoreCase = true) ||
+        contains("permission", ignoreCase = true) ||
+        contains("insufficient", ignoreCase = true)
 
 private data class DashboardItem(
     val title: String,
@@ -743,6 +1075,100 @@ private data class DashboardItem(
 )
 
 @Composable
+private fun DashboardSectionCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    content: @Composable () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, SolidColor(MaterialTheme.colorScheme.outlineVariant))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(title, style = MaterialTheme.typography.titleLarge)
+                        if (subtitle.isNotBlank()) {
+                            Text(
+                                subtitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                if (actionLabel != null && onAction != null) {
+                    TextButton(onClick = onAction) {
+                        Text(actionLabel)
+                    }
+                }
+            }
+            content()
+        }
+    }
+}
+
+
+@Composable
+private fun DashboardMiniMetric(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+        border = BorderStroke(1.dp, SolidColor(MaterialTheme.colorScheme.outlineVariant))
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(value, style = MaterialTheme.typography.titleLarge)
+            Text(
+                label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun DashboardLeaderboardRow(
     rank: Int,
     performer: DashboardPerformer,
@@ -750,55 +1176,73 @@ private fun DashboardLeaderboardRow(
 ) {
     Surface(
         modifier = Modifier
-            .width(112.dp)
-            .height(170.dp)
+            .width(190.dp)
+            .height(132.dp)
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 0.dp,
-        border = BorderStroke(1.dp, SolidColor(if (rank <= 3) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else MaterialTheme.colorScheme.outlineVariant))
+        border = BorderStroke(1.dp, SolidColor(MaterialTheme.colorScheme.outlineVariant))
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(16.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
-            ) {
-                Text(
-                    text = "#$rank",
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.titleSmall
-                )
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(performer.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(
-                    performer.role.displayName,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = Icons.Default.Star,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = String.format("%.1f", performer.rating),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                ) {
+                    Text(
+                        text = "#$rank",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Star,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = String.format("%.1f", performer.rating),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
+            Text(
+                performer.name,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                performer.department.displayName,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                performer.roleName.ifBlank { performer.role.displayName },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

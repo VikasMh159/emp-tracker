@@ -1,5 +1,8 @@
 package com.ept.tracker.presentation.state
 
+import com.ept.tracker.domain.model.AttendanceStatus
+import com.ept.tracker.domain.model.AttendanceRecord
+import com.ept.tracker.domain.model.AppNotification
 import com.ept.tracker.domain.model.Department
 import com.ept.tracker.domain.model.Employee
 import com.ept.tracker.domain.model.EmployeeStats
@@ -47,6 +50,7 @@ data class EmployeeListUiState(
     val canManageUsers: Boolean = false,
     val isLoading: Boolean = false,
     val error: String? = null,
+    val addState: UiState<String> = UiState.Idle,
     val searchQuery: String = "",
     val selectedDepartment: Department? = null,
     val selectedSection: DirectorySection = DirectorySection.STAFF,
@@ -69,6 +73,7 @@ data class EmployeeFormUiState(
     val contact: String = "",
     val profileImageUri: android.net.Uri? = null,
     val profileImageUrl: String? = null,
+    val attendanceStatus: AttendanceStatus = AttendanceStatus.PRESENT,
     val nameError: String? = null,
     val employeeIdError: String? = null,
     val roleError: String? = null,
@@ -142,11 +147,15 @@ data class EvaluationFormUiState(
 }
 
 data class AnalyticsUiState(
+    val currentUser: Employee? = null,
     val performanceMetrics: List<EmployeeStats> = emptyList(),
     val leaderboard: List<EmployeeStats> = emptyList(),
     val roleDistribution: List<RoleDistribution> = emptyList(),
+    val employeeRoleDistribution: List<RoleDistribution> = emptyList(),
+    val staffRoleDistribution: List<RoleDistribution> = emptyList(),
     val totalUsers: Int = 0,
     val totalCompletedTasks: Int = 0,
+    val canViewAnalytics: Boolean = false,
     val isLoading: Boolean = false,
     val error: String? = null
 )
@@ -155,6 +164,8 @@ data class DashboardPerformer(
     val employeeId: String = "",
     val name: String = "",
     val role: UserRole = UserRole.EMPLOYEE,
+    val roleName: String = "",
+    val department: Department = Department.ENGINEERING,
     val rating: Float = 0f
 )
 
@@ -174,13 +185,37 @@ data class DashboardUiState(
     val error: String? = null
 )
 
+data class AttendanceUiState(
+    val currentUser: Employee? = null,
+    val employees: List<Employee> = emptyList(),
+    val records: List<AttendanceRecord> = emptyList(),
+    val availableDates: List<kotlinx.datetime.LocalDate> = emptyList(),
+    val selectedDate: kotlinx.datetime.LocalDate? = null,
+    val selectedDateText: String = "",
+    val searchQuery: String = "",
+    val statusFilter: AttendanceStatus? = null,
+    val canManageAttendance: Boolean = false,
+    val isLoading: Boolean = false,
+    val isExporting: Boolean = false,
+    val generatedFilePath: String? = null,
+    val error: String? = null
+)
+
 data class ReportUiState(
     val selectedDepartment: Department? = null,
+    val exportFormat: String = "CSV",
     val startDateText: String = "",
     val endDateText: String = "",
     val minRating: Float = 1f,
     val maxRating: Float = 5f,
     val isLoading: Boolean = false,
     val generatedFilePath: String? = null,
+    val error: String? = null
+)
+
+data class NotificationUiState(
+    val notifications: List<AppNotification> = emptyList(),
+    val unreadCount: Int = 0,
+    val isLoading: Boolean = false,
     val error: String? = null
 )

@@ -19,7 +19,7 @@ android {
         versionCode = 1
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"ept-tracker-prod\"")
+        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"ept-tracker-prod-23344\"")
     }
 
     buildTypes {
@@ -97,6 +97,7 @@ dependencies {
     implementation(libs.firebase.firestore.ktx)
     implementation(libs.firebase.storage.ktx)
     implementation(libs.firebase.analytics)
+    implementation(libs.firebase.messaging.ktx)
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.play.services)

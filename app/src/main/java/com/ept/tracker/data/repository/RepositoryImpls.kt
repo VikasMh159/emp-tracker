@@ -2,8 +2,10 @@ package com.ept.tracker.data.repository
 
 import com.ept.tracker.data.datasource.EmployeeDataSource
 import com.ept.tracker.data.datasource.FirebaseAuthDataSource
+import com.ept.tracker.data.datasource.NotificationDataSource
 import com.ept.tracker.data.datasource.PerformanceDataSource
 import com.ept.tracker.data.datasource.TaskDataSource
+import com.ept.tracker.domain.model.AppNotification
 import com.ept.tracker.domain.model.Employee
 import com.ept.tracker.domain.model.EmployeeFilter
 import com.ept.tracker.domain.model.EmployeeStats
@@ -16,6 +18,7 @@ import com.ept.tracker.domain.model.isManagerLike
 import com.ept.tracker.domain.repository.AnalyticsRepository
 import com.ept.tracker.domain.repository.AuthRepository
 import com.ept.tracker.domain.repository.EmployeeRepository
+import com.ept.tracker.domain.repository.NotificationRepository
 import com.ept.tracker.domain.repository.PerformanceRepository
 import com.ept.tracker.domain.repository.ReportRepository
 import com.ept.tracker.domain.repository.Resource
@@ -23,8 +26,11 @@ import com.ept.tracker.domain.repository.TaskRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.first
+import kotlinx.datetime.LocalDateTime
 import javax.inject.Inject
 import javax.inject.Singleton
+
+private const val DEFAULT_EMPLOYEE_RATING = 1f
 
 @Singleton
 class AuthRepositoryImpl @Inject constructor(
@@ -121,7 +127,7 @@ class PerformanceRepositoryImpl @Inject constructor(
 
 @Singleton
 class AnalyticsRepositoryImpl @Inject constructor(
-    private val taskDataSource: TaskDataSource,
+    private val performanceDataSource: PerformanceDataSource,
     private val employeeDataSource: EmployeeDataSource,
     private val authDataSource: FirebaseAuthDataSource
 ) : AnalyticsRepository {
@@ -138,54 +144,81 @@ class AnalyticsRepositoryImpl @Inject constructor(
         }
     }
 
+    private fun buildRoleDistribution(employees: List<Employee>): List<RoleDistribution> {
+        return employees
+            .map { employee ->
+                employee.role.trim().ifBlank { employee.accessRole.displayName }
+            }
+            .groupingBy { it.lowercase() }
+            .eachCount()
+            .map { (normalizedRole, count) ->
+                val roleName = employees.firstOrNull {
+                    it.role.trim().ifBlank { it.accessRole.displayName }.equals(normalizedRole, ignoreCase = true)
+                }?.role?.trim().orEmpty().ifBlank {
+                    employees.firstOrNull {
+                        it.accessRole.displayName.equals(normalizedRole, ignoreCase = true)
+                    }?.accessRole?.displayName ?: normalizedRole
+                }
+                RoleDistribution(
+                    roleName = roleName,
+                    count = count
+                )
+            }
+            .sortedWith(
+                compareByDescending<RoleDistribution> { it.count }
+                    .thenBy { it.roleName.lowercase() }
+            )
+    }
+
     private suspend fun buildStatsDashboard(limit: Int): Resource<StatsDashboard> {
         return try {
             val employees = accessibleEmployees()
             val employeeIds = employees.map { it.id }.toSet()
 
-            val tasksResult = taskDataSource.getAllTasks().firstResolved()
-            if (tasksResult is Resource.Error) return Resource.Error(tasksResult.message, tasksResult.exception)
-            val allTasks = (tasksResult as Resource.Success).data.filter { it.assignedTo in employeeIds }
-            val tasksByEmployee = allTasks.groupBy { it.assignedTo }
+            val evaluationsResult = performanceDataSource.getAllEvaluations().firstResolved()
+            if (evaluationsResult is Resource.Error) return Resource.Error(evaluationsResult.message, evaluationsResult.exception)
+            val evaluations = (evaluationsResult as Resource.Success).data.filter { it.employeeId in employeeIds }
+            val latestRatings = evaluations
+                .groupBy { it.employeeId }
+                .mapValues { (_, items) ->
+                    items.maxByOrNull {
+                        it.evaluatedAt ?: LocalDateTime.parse("1970-01-01T00:00:00")
+                    }?.overallRating ?: DEFAULT_EMPLOYEE_RATING
+                }
 
             val performanceMetrics = employees.map { employee ->
-                val employeeTasks = tasksByEmployee[employee.id].orEmpty()
-                val completedTasks = employeeTasks.count {
-                    it.status == TaskStatus.COMPLETED || it.status == TaskStatus.REVIEWED
-                }
-                val totalTasks = employeeTasks.size
+                val rating = latestRatings[employee.id] ?: DEFAULT_EMPLOYEE_RATING
 
                 EmployeeStats(
                     employeeId = employee.id,
                     employeeName = employee.name,
                     role = employee.accessRole,
-                    completedTasks = completedTasks,
-                    totalTasks = totalTasks,
-                    taskCompletionRate = if (totalTasks > 0) {
-                        completedTasks.toFloat() / totalTasks.toFloat() * 100f
-                    } else {
-                        0f
-                    }
+                    completedTasks = rating.toInt(),
+                    totalTasks = 5,
+                    taskCompletionRate = (rating / 5f * 100f).coerceIn(0f, 100f)
                 )
             }.sortedWith(
                 compareByDescending<EmployeeStats> { it.taskCompletionRate }
                     .thenBy { it.employeeName.lowercase() }
             )
 
-            val roleDistribution = UserRole.entries.map { role ->
-                RoleDistribution(
-                    role = role,
-                    count = employees.count { it.accessRole == role }
-                )
-            }.filter { it.count > 0 }
+            val roleDistribution = buildRoleDistribution(employees)
+            val employeeRoleDistribution = buildRoleDistribution(
+                employees.filter { it.accessRole == UserRole.EMPLOYEE }
+            )
+            val staffRoleDistribution = buildRoleDistribution(
+                employees.filter { it.accessRole != UserRole.EMPLOYEE }
+            )
 
             Resource.Success(
                 StatsDashboard(
                     performanceMetrics = performanceMetrics,
-                    leaderboard = performanceMetrics,
+                    leaderboard = performanceMetrics.take(limit),
                     roleDistribution = roleDistribution,
+                    employeeRoleDistribution = employeeRoleDistribution,
+                    staffRoleDistribution = staffRoleDistribution,
                     totalUsers = employees.size,
-                    totalCompletedTasks = performanceMetrics.sumOf { it.completedTasks }
+                    totalCompletedTasks = evaluations.size
                 )
             )
         } catch (e: Exception) {
@@ -220,4 +253,18 @@ class AnalyticsRepositoryImpl @Inject constructor(
     override suspend fun getStatsDashboard(limit: Int): Resource<StatsDashboard> {
         return buildStatsDashboard(limit)
     }
+}
+
+@Singleton
+class NotificationRepositoryImpl @Inject constructor(
+    private val dataSource: NotificationDataSource
+) : NotificationRepository {
+
+    override fun getNotifications() = dataSource.getNotifications()
+
+    override suspend fun markAsRead(id: String): Resource<Unit> =
+        dataSource.markAsRead(id)
+
+    override suspend fun syncCurrentUserFcmToken(): Resource<Unit> =
+        dataSource.syncCurrentUserFcmToken()
 }

@@ -14,6 +14,7 @@ import kotlinx.datetime.toLocalDateTime
 
 enum class StaffScreenMode {
     ALL,
+    STAFF,
     EMPLOYEE
 }
 
@@ -74,6 +75,9 @@ class StaffViewModel : ViewModel() {
     fun filterEmployees(mode: StaffScreenMode = StaffScreenMode.ALL): List<Employee> {
         val filteredByMode = when (mode) {
             StaffScreenMode.ALL -> _employees.value
+            StaffScreenMode.STAFF -> _employees.value.filter {
+                it.rbacRole != RbacRole.employee
+            }
             StaffScreenMode.EMPLOYEE -> _employees.value.filter {
                 it.rbacRole == RbacRole.employee
             }

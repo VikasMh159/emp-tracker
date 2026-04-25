@@ -1,10 +1,12 @@
 package com.ept.tracker.presentation.screen
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,22 +18,29 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.Timelapse
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,13 +50,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.ept.tracker.domain.model.Employee
 import com.ept.tracker.domain.model.TaskPriority
 import com.ept.tracker.domain.model.TaskStatus
 import com.ept.tracker.domain.model.UserRole
+import com.ept.tracker.domain.model.isAdmin
 import com.ept.tracker.presentation.state.UiState
 import com.ept.tracker.presentation.ui.components.EmptyState
 import com.ept.tracker.presentation.ui.components.EptTextField
@@ -63,6 +75,7 @@ import com.ept.tracker.presentation.ui.components.StatCard
 import com.ept.tracker.presentation.ui.components.TaskStatusChip
 import com.ept.tracker.presentation.viewmodel.TaskFormViewModel
 import com.ept.tracker.presentation.viewmodel.TaskListViewModel
+import com.ept.tracker.presentation.ui.theme.EptColors
 
 @Composable
 fun TaskListScreen(
@@ -77,6 +90,8 @@ fun TaskListScreen(
     } else {
         0f
     }
+    val completedCount = uiState.tasks.count { it.status == TaskStatus.COMPLETED }
+    val totalCount = uiState.tasks.size
 
     LoadingOverlay(isLoading = uiState.isLoading) {
         Scaffold(
@@ -91,49 +106,38 @@ fun TaskListScreen(
             ) {
                 item {
                     ScreenHeaderCard(
-                        title = if (uiState.canAssignTasks) "Task control center" else "Assigned tasks",
+                        title = if (uiState.canAssignTasks) "Tasks" else "My Tasks",
                         subtitle = if (uiState.canAssignTasks) {
-                            "Admins and managers can assign tasks within their access scope and track delivery progress."
+                            "Assign and track."
                         } else {
-                            "Employees can review assigned work and move progress forward."
+                            "Assigned work."
                         },
                         eyebrow = "Tasks"
                     )
                 }
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        StatCard(
-                            label = "Pending",
-                            value = uiState.tasks.count { it.status != TaskStatus.COMPLETED }.toString(),
-                            icon = Icons.Default.Timelapse,
-                            modifier = Modifier.weight(1f)
-                        )
-                        StatCard(
-                            label = "Completed",
-                            value = uiState.tasks.count { it.status == TaskStatus.COMPLETED }.toString(),
-                            icon = Icons.Default.TaskAlt,
-                            modifier = Modifier.weight(1f)
-                        )
+                if (uiState.canAssignTasks) {
+                    item {
+                        Button(
+                            onClick = onNavigateToAdd,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            contentPadding = PaddingValues(vertical = 16.dp)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null)
+                            Text(
+                                text = "Add Task",
+                                modifier = Modifier.padding(start = 8.dp)
+                            )
+                        }
                     }
                 }
                 item {
-                    ListItemCard {
-                        Text("Efficiency Rate", style = MaterialTheme.typography.titleLarge)
-                        androidx.compose.material3.LinearProgressIndicator(
-                            progress = { completionRate.coerceIn(0f, 1f) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(10.dp)
-                        )
-                        Text(
-                            text = "${(completionRate * 100f).toInt()}% completion",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    TaskEfficiencyCard(
+                        title = "Efficiency Rate",
+                        completionRate = completionRate,
+                        completedCount = completedCount,
+                        totalCount = totalCount
+                    )
                 }
                 item {
                     Row(
@@ -173,57 +177,117 @@ fun TaskListScreen(
                     }
                 } else {
                     items(uiState.tasks, key = { it.id }) { task ->
-                        ListItemCard {
+                        val canManageTask = uiState.currentUser?.isAdmin == true || task.assignedBy == uiState.currentUser?.id
+                        val assignmentLabel = when {
+                            uiState.currentUser?.accessRole == UserRole.EMPLOYEE ->
+                                "Assigned by ${task.assignedByName}"
+                            canManageTask ->
+                                "Assigned to ${task.assignedToName}"
+                            else ->
+                                "Assigned by ${task.assignedByName} to ${task.assignedToName}"
+                        }
+                        val accentColor = taskAccentColor(task.status)
+                        Card(
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            ),
+                            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f))
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Top
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = accentColor.copy(alpha = 0.14f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.TaskAlt,
+                                        contentDescription = null,
+                                        tint = accentColor,
+                                        modifier = Modifier.padding(14.dp)
+                                    )
+                                }
                                 Column(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text(task.title, style = MaterialTheme.typography.titleLarge)
                                     Text(
-                                        text = if (uiState.canAssignTasks) "Assigned to ${task.assignedToName}" else "Assigned by ${task.assignedByName}",
+                                        task.title,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = assignmentLabel,
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                if (uiState.canAssignTasks) {
-                                    Row {
+                                Column(
+                                    horizontalAlignment = Alignment.End,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    TaskStatusChip(task.status)
+                                    if (canManageTask) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                         IconButton(onClick = { onNavigateToEdit(task.id) }) {
                                             Icon(Icons.Default.Edit, contentDescription = "Edit task")
                                         }
                                         IconButton(onClick = { viewModel.deleteTask(task.id) }) {
                                             Icon(Icons.Default.Delete, contentDescription = "Delete task")
                                         }
+                                        }
                                     }
                                 }
                             }
-                            Text(
-                                task.description,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                PriorityChip(task.priority)
-                                TaskStatusChip(task.status)
-                            }
-                            Text("Deadline: ${task.deadline ?: "-"}", style = MaterialTheme.typography.labelLarge)
-                            nextStatus(uiState.currentUser?.accessRole, task.status)?.let { next ->
-                                val actionLabel = when (next) {
-                                    TaskStatus.IN_PROGRESS -> "Start Task"
-                                    TaskStatus.COMPLETED -> "Mark Done"
-                                    TaskStatus.REVIEWED -> "Send to Review"
-                                    TaskStatus.PENDING -> "Move to Pending"
-                                }
-                                androidx.compose.material3.Button(
-                                    onClick = { viewModel.updateStatus(task.id, next) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
                                 ) {
-                                    Text(actionLabel)
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            task.description,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            PriorityChip(task.priority)
+                                            DeadlineBadge(task.deadline?.toString() ?: "-")
+                                        }
+                                    }
+                                }
+                                nextStatus(uiState.currentUser?.accessRole, task.status)?.let { next ->
+                                    val actionLabel = when (next) {
+                                        TaskStatus.IN_PROGRESS -> "Start Task"
+                                        TaskStatus.COMPLETED -> "Mark Done"
+                                        TaskStatus.REVIEWED -> "Send to Review"
+                                        TaskStatus.PENDING -> "Move to Pending"
+                                    }
+                                    Button(
+                                        onClick = { viewModel.updateStatus(task.id, next) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
+                                    ) {
+                                        Text(actionLabel)
+                                    }
                                 }
                             }
                         }
@@ -232,6 +296,57 @@ fun TaskListScreen(
             }
         }
     }
+}
+
+@Composable
+private fun TaskEfficiencyCard(
+    title: String,
+    completionRate: Float,
+    completedCount: Int,
+    totalCount: Int,
+    modifier: Modifier = Modifier
+) {
+    ListItemCard(modifier = modifier) {
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        Text(
+            text = "$completedCount of $totalCount tasks completed",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        LinearProgressIndicator(
+            progress = { completionRate.coerceIn(0f, 1f) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(10.dp)
+        )
+        Text(
+            text = "${(completionRate * 100f).toInt()}% overall task efficiency",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun DeadlineBadge(deadlineText: String) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+    ) {
+        Text(
+            text = "Deadline: $deadlineText",
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+private fun taskAccentColor(status: TaskStatus): Color = when (status) {
+    TaskStatus.PENDING -> EptColors.StatusPending
+    TaskStatus.IN_PROGRESS -> EptColors.StatusInProgress
+    TaskStatus.COMPLETED -> EptColors.StatusCompleted
+    TaskStatus.REVIEWED -> EptColors.StatusReviewed
 }
 
 @Composable
@@ -261,23 +376,60 @@ fun TaskFormScreen(
                     title = if (taskId == null) "Add Task" else "Edit Task",
                     onBack = onBack
                 )
+            },
+            bottomBar = {
+                Surface(
+                    tonalElevation = 2.dp,
+                    shadowElevation = 0.dp,
+                    color = MaterialTheme.colorScheme.surface
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .imePadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        if (uiState.saveResult is UiState.Error) {
+                            ErrorBanner(message = (uiState.saveResult as UiState.Error).message)
+                        }
+                        Button(
+                            onClick = {
+                                viewModel.saveTask(taskId)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = uiState.canAssignTasks,
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(vertical = 16.dp)
+                        ) {
+                            Text(if (taskId == null) "Create Task" else "Update Task")
+                        }
+                    }
+                }
             }
         ) { padding ->
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 ScreenHeaderCard(
                     title = if (taskId == null) "Create task" else "Update task",
-                    subtitle = "Only admins and manager roles can assign tasks. Managers are restricted to their own employees.",
+                    subtitle = if (uiState.canAssignTasks) "Assign work." else "Staff only.",
                     eyebrow = "Task form"
                 )
                 if (!uiState.canAssignTasks) {
-                    ErrorBanner("You do not have permission to assign tasks")
+                    ListItemCard {
+                        Text("Staff access required", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "Open My Tasks instead.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 EptTextField(
                     value = uiState.title,
@@ -311,6 +463,11 @@ fun TaskFormScreen(
                     enabled = uiState.canAssignTasks,
                     onSelected = { viewModel.updateTaskField("priority", it.displayName) }
                 )
+                TaskStatusDropdown(
+                    selected = uiState.status,
+                    enabled = uiState.canAssignTasks,
+                    onSelected = { viewModel.updateTaskField("status", it.name) }
+                )
                 EptTextField(
                     value = uiState.deadlineDateText,
                     onValueChange = viewModel::onDeadlineDateChange,
@@ -323,25 +480,12 @@ fun TaskFormScreen(
                 EptTextField(
                     value = uiState.deadlineTimeText,
                     onValueChange = viewModel::onDeadlineTimeChange,
-                    label = "Deadline Time",
+                    label = "Deadline Time (Optional)",
                     placeholder = "HH:MM",
                     error = uiState.deadlineError,
                     enabled = uiState.canAssignTasks
                 )
-                if (uiState.saveResult is UiState.Error) {
-                    ErrorBanner(message = (uiState.saveResult as UiState.Error).message)
-                }
-                androidx.compose.material3.Button(
-                    onClick = {
-                        viewModel.saveTask(taskId)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = uiState.canAssignTasks,
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(vertical = 16.dp)
-                ) {
-                    Text(if (taskId == null) "Create Task" else "Update Task")
-                }
+                Spacer(modifier = Modifier.height(88.dp))
             }
         }
     }
@@ -433,6 +577,36 @@ private fun PriorityDropdown(
                     onClick = {
                         expanded = false
                         onSelected(priority)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TaskStatusDropdown(
+    selected: TaskStatus,
+    enabled: Boolean,
+    onSelected: (TaskStatus) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Box {
+        SelectorField(
+            label = "Task Status",
+            value = selected.displayName,
+            leadingIcon = Icons.Default.Timelapse,
+            onClick = { if (enabled) expanded = true }
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            TaskStatus.entries.forEach { status ->
+                DropdownMenuItem(
+                    text = { Text(status.displayName) },
+                    onClick = {
+                        expanded = false
+                        onSelected(status)
                     }
                 )
             }

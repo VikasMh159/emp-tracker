@@ -72,15 +72,15 @@ fun PerformanceScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 item {
-                    val latestRating = uiState.evaluations.firstOrNull()?.overallRating ?: 0f
+                    val latestRating = uiState.evaluations.firstOrNull()?.overallRating ?: 1f
                     val averageRating = if (uiState.evaluations.isNotEmpty()) {
                         uiState.evaluations.map { it.overallRating }.average().toFloat()
                     } else {
-                        0f
+                        1f
                     }
                     ScreenHeaderCard(
                         title = employeeState.name.ifBlank { "Performance history" },
-                        subtitle = "${employeeState.role.ifBlank { "Role pending" }} | Evaluation history and rating snapshots.",
+                        subtitle = employeeState.role.ifBlank { "Role pending" },
                         eyebrow = "Reviews"
                     )
                     Row(
@@ -108,7 +108,7 @@ fun PerformanceScreen(
                         EmptyState(
                             icon = Icons.Default.Star,
                             title = "No evaluations yet",
-                            message = "Add the first evaluation to begin tracking employee performance trends.",
+                            message = "No reviews recorded.",
                             action = { onNavigateToAdd(employeeId) },
                             actionLabel = "Add evaluation"
                         )
@@ -201,7 +201,7 @@ fun EvaluationFormScreen(
             ) {
                 ScreenHeaderCard(
                     title = employeeState.name.ifBlank { "Employee evaluation" },
-                    subtitle = "${uiState.period.ifBlank { "Current review cycle" }} | Capture a balanced performance review.",
+                    subtitle = uiState.period.ifBlank { "Current cycle" },
                     eyebrow = "Evaluation form"
                 )
                 ScoreSlider("Quality of Work", uiState.qualityOfWork, performanceViewModel::onQualityChange, Icons.Default.Star)
@@ -225,7 +225,7 @@ fun EvaluationFormScreen(
                     singleLine = false,
                     maxLines = 5,
                     error = uiState.remarksError,
-                    placeholder = "Summarize achievements, concerns, and next steps."
+                    placeholder = "Short notes"
                 )
                 if (uiState.saveResult is UiState.Error) {
                     ErrorBanner(message = (uiState.saveResult as UiState.Error).message)

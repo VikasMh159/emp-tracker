@@ -33,10 +33,54 @@ service cloud.firestore {
         );
     }
 
+    function userDoc(userId) {
+      return get(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function userExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isManagedDescendant(userId) {
+      return isManagerRole() &&
+        userExists(userId) &&
+        (
+          userDoc(userId).data.managerId == request.auth.uid ||
+          userDoc(userId).data.leaderId == request.auth.uid ||
+          (
+            hasField(userDoc(userId).data, 'managerId') &&
+            userDoc(userId).data.managerId != null &&
+            userExists(userDoc(userId).data.managerId) &&
+            (
+              userDoc(userDoc(userId).data.managerId).data.managerId == request.auth.uid ||
+              userDoc(userDoc(userId).data.managerId).data.leaderId == request.auth.uid
+            )
+          )
+        );
+    }
+
     function canManageUser(userId) {
       return isAdmin() ||
-        (isManagerRole() &&
-          get(/databases/$(database)/documents/users/$(userId)).data.managerId == request.auth.uid);
+        isManagedDescendant(userId);
+    }
+
+    function canAccessAttendance(employeeId) {
+      return isAdmin() ||
+        employeeId == request.auth.uid ||
+        isManagedDescendant(employeeId);
+    }
+
+    function canAccessTask(taskData) {
+      return isAdmin() ||
+        taskData.assignedBy == request.auth.uid ||
+        taskData.assignedTo == request.auth.uid ||
+        (
+          isManagerRole() &&
+          (
+            isManagedDescendant(taskData.assignedTo) ||
+            isManagedDescendant(taskData.assignedBy)
+          )
+        );
     }
 
     match /users/{userId} {
@@ -54,22 +98,23 @@ service cloud.firestore {
       allow update: if isAuthenticated() &&
         (isAdmin() || canManageUser(userId) || userId == request.auth.uid);
 
-      allow delete: if false;
+      allow delete: if isAuthenticated() &&
+        (isAdmin() || canManageUser(userId));
     }
 
     match /tasks/{taskId} {
-      allow read: if isAuthenticated() &&
-        (
-          isAdmin() ||
-          resource.data.assignedBy == request.auth.uid ||
-          resource.data.assignedTo == request.auth.uid
-        );
+      allow read: if isAuthenticated() && canAccessTask(resource.data);
 
       allow create: if isAuthenticated() &&
         (isAdmin() || isManagerRole()) &&
         hasField(request.resource.data, 'title') &&
         hasField(request.resource.data, 'assignedTo') &&
         hasField(request.resource.data, 'assignedBy') &&
+        (
+          isAdmin() ||
+          request.resource.data.assignedTo == request.auth.uid ||
+          isManagedDescendant(request.resource.data.assignedTo)
+        ) &&
         request.resource.data.assignedBy == request.auth.uid;
 
       allow update: if isAuthenticated() &&
@@ -90,6 +135,21 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated() && (isAdmin() || isManagerRole());
       allow update, delete: if isAuthenticated() && (isAdmin() || isManagerRole());
+    }
+
+    match /attendance/{recordId} {
+      allow read: if isAuthenticated() && canAccessAttendance(resource.data.employeeId);
+
+      allow create, update: if isAuthenticated() &&
+        (isAdmin() || isManagerRole()) &&
+        hasField(request.resource.data, 'employeeId') &&
+        hasField(request.resource.data, 'date') &&
+        hasField(request.resource.data, 'status') &&
+        canAccessAttendance(request.resource.data.employeeId);
+
+      allow delete: if isAuthenticated() &&
+        (isAdmin() || isManagerRole()) &&
+        canAccessAttendance(resource.data.employeeId);
     }
 
     match /analytics_cache/{docId} {

@@ -3,6 +3,7 @@ package com.ept.tracker.domain.repository
 import com.ept.tracker.domain.model.Employee
 import com.ept.tracker.domain.model.EmployeeFilter
 import com.ept.tracker.domain.model.EmployeeStats
+import com.ept.tracker.domain.model.AppNotification
 import com.ept.tracker.domain.model.PerformanceEvaluation
 import com.ept.tracker.domain.model.ReportFilter
 import com.ept.tracker.domain.model.RoleDistribution
@@ -72,4 +73,10 @@ interface AnalyticsRepository {
 
 interface ReportRepository {
     suspend fun generateReport(filter: ReportFilter): Resource<String>
+}
+
+interface NotificationRepository {
+    fun getNotifications(): Flow<Resource<List<AppNotification>>>
+    suspend fun markAsRead(id: String): Resource<Unit>
+    suspend fun syncCurrentUserFcmToken(): Resource<Unit>
 }

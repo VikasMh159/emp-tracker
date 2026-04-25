@@ -3,12 +3,10 @@ package com.ept.tracker.presentation.navigation
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -19,6 +17,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -46,6 +45,7 @@ import com.ept.tracker.presentation.screen.EmployeeListScreen
 import com.ept.tracker.presentation.screen.EmployeeSectionScreen
 import com.ept.tracker.presentation.screen.EvaluationFormScreen
 import com.ept.tracker.presentation.screen.LoginScreen
+import com.ept.tracker.presentation.screen.NotificationScreen
 import com.ept.tracker.presentation.screen.PerformanceScreen
 import com.ept.tracker.presentation.screen.ProfileScreen
 import com.ept.tracker.presentation.screen.ReportsScreen
@@ -87,6 +87,7 @@ sealed class Screen(val route: String) {
     data object Stats : Screen("stats")
     data object Reports : Screen("reports")
     data object Attendance : Screen("attendance")
+    data object Notifications : Screen("notifications")
     data object Profile : Screen("profile")
 }
 
@@ -98,14 +99,36 @@ private data class TopLevelDestination(
 )
 
 @Composable
-fun AppNavigation(navController: NavHostController = rememberNavController()) {
+fun AppNavigation(
+    navController: NavHostController = rememberNavController(),
+    pendingRoute: String? = null,
+    onPendingRouteConsumed: () -> Unit = {}
+) {
     val authViewModel: AuthViewModel = hiltViewModel()
     val isLoggedIn by authViewModel.isLoggedIn.collectAsState()
     val currentUser by authViewModel.currentUser.collectAsState()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
     val topLevelDestinations = rememberTopLevelDestinations(currentUser)
-    val showBottomBar = topLevelDestinations.any { it.route == currentDestination?.route }
+    val bottomBarRoutes = setOf(
+        Screen.Dashboard.route,
+        Screen.EmployeeList.route,
+        Screen.EmployeeSection.route,
+        Screen.Stats.route,
+        Screen.Reports.route,
+        Screen.Profile.route
+    )
+    val showBottomBar = currentUser != null && currentDestination?.route in bottomBarRoutes
+
+    LaunchedEffect(isLoggedIn, currentUser, pendingRoute) {
+        val targetRoute = pendingRoute ?: return@LaunchedEffect
+        if (!isLoggedIn || currentUser == null) return@LaunchedEffect
+
+        navController.navigate(targetRoute) {
+            launchSingleTop = true
+        }
+        onPendingRouteConsumed()
+    }
 
     Scaffold(
         bottomBar = {
@@ -167,7 +190,7 @@ fun AppNavigation(navController: NavHostController = rememberNavController()) {
                 SplashScreen(
                     isLoggedIn = isLoggedIn,
                     onNavigate = { destination ->
-                        val resolvedDestination = if (isLoggedIn) defaultRouteFor(currentUser) else destination
+                        val resolvedDestination = if (isLoggedIn) defaultRouteFor() else destination
                         navController.navigate(resolvedDestination) {
                             popUpTo(Screen.Splash.route) { inclusive = true }
                         }
@@ -186,8 +209,8 @@ fun AppNavigation(navController: NavHostController = rememberNavController()) {
                 val role = UserRole.fromValue(entry.arguments?.getString("role").orEmpty())
                 LoginScreen(
                     selectedRole = role,
-                    onLoginSuccess = { user ->
-                        navController.navigate(defaultRouteFor(user)) {
+                    onLoginSuccess = {
+                        navController.navigate(defaultRouteFor()) {
                             popUpTo(Screen.RoleSelect.route) { inclusive = true }
                         }
                     },
@@ -286,6 +309,15 @@ fun AppNavigation(navController: NavHostController = rememberNavController()) {
             composable(Screen.Attendance.route) {
                 AttendanceScreen(onBack = { navController.popBackStack() })
             }
+            composable(Screen.Notifications.route) {
+                NotificationScreen(
+                    currentUser = currentUser,
+                    onOpenTasks = { navController.navigate(Screen.TaskList.route) },
+                    onOpenReports = { navController.navigate(Screen.Reports.route) },
+                    onOpenStats = { navController.navigate(Screen.Stats.route) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
             composable(Screen.Profile.route) {
                 ProfileScreen(
                     currentUser = currentUser,
@@ -305,7 +337,7 @@ private fun rememberTopLevelDestinations(currentUser: Employee?): List<TopLevelD
     val role = currentUser?.accessRole
     return when {
         role == UserRole.EMPLOYEE -> listOf(
-            TopLevelDestination("Tasks", "Tasks", Screen.TaskList.route, Icons.Default.TaskAlt),
+            TopLevelDestination("Home", "Home", Screen.Dashboard.route, Icons.Default.Home),
             TopLevelDestination("Profile", "Profile", Screen.Profile.route, Icons.Default.Person)
         )
         role == null -> emptyList()
@@ -318,10 +350,6 @@ private fun rememberTopLevelDestinations(currentUser: Employee?): List<TopLevelD
     }
 }
 
-private fun defaultRouteFor(user: Employee?): String {
-    return if (user?.accessRole == UserRole.EMPLOYEE) {
-        Screen.TaskList.route
-    } else {
-        Screen.Dashboard.route
-    }
+private fun defaultRouteFor(): String {
+    return Screen.Dashboard.route
 }

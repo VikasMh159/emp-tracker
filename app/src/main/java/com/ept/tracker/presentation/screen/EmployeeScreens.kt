@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.Call
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.Workspaces
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -65,12 +67,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.ept.tracker.domain.model.Department
 import com.ept.tracker.domain.model.Employee
 import com.ept.tracker.domain.model.Gender
 import com.ept.tracker.domain.model.UserRole
+import com.ept.tracker.domain.model.isEffectiveTeamLeader
 import com.ept.tracker.presentation.state.DirectorySection
 import com.ept.tracker.presentation.state.UiState
 import com.ept.tracker.presentation.ui.components.ConfirmationDialog
@@ -93,11 +98,15 @@ import com.ept.tracker.presentation.viewmodel.EmployeeListViewModel
 import com.ept.tracker.presentation.viewmodel.StaffScreenMode
 
 private val staffRoleOptions = listOf(
-    "CEO", "CTO", "COO", "CFO", "Engineering Lead", "Product Manager", "Project Manager", "HR Manager", "Marketing Manager", "Account Manager", "Office Admin"
+    "Admin", "Administrator", "CEO", "CTO", "COO", "CFO", "Engineering Lead", "Engineering Manager", "Android Team Lead", "Product Manager", "Project Manager", "HR Manager", "Marketing Manager", "Account Manager", "Office Admin"
 )
 private val employeeRoleOptions = listOf(
-    "Frontend Developer", "Backend Developer", "Full Stack Developer", "Senior Developer", "Junior Developer", "Mobile App Developer", "DevOps Engineer", "Cloud Architect", "Security Engineer", "QA Engineer", "Automation Tester", "UX Designer", "UI Designer", "Product Designer", "UX Researcher", "Data Scientist", "Data Analyst", "Machine Learning Engineer", "Content Writer", "SEO Specialist", "Sales Executive", "Customer Success", "Recruiter"
+    "Android Developer", "Frontend Developer", "Backend Developer", "Full Stack Developer", "Senior Developer", "Junior Developer", "Mobile App Developer", "DevOps Engineer", "Cloud Architect", "Security Engineer", "QA Engineer", "Automation Tester", "UX Designer", "UI Designer", "Product Designer", "UX Researcher", "Data Scientist", "Data Analyst", "Machine Learning Engineer", "Content Writer", "SEO Specialist", "Sales Executive", "Customer Success", "Recruiter"
 )
+private const val MIN_TEAM_MEMBERS = 3
+private const val MAX_TEAM_MEMBERS = 7
+
+private fun normalizeContactInput(value: String): String = value.filter(Char::isDigit).take(10)
 
 private enum class AddProfileType {
     STAFF,
@@ -125,8 +134,8 @@ fun EmployeeListScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             ScreenHeaderCard(
-                title = "Staff and employee lists",
-                subtitle = "Open dedicated staff lists or employee lists from here.",
+                title = "People",
+                subtitle = "Staff and employees.",
                 eyebrow = "Workspace"
             )
             Row(
@@ -135,14 +144,6 @@ fun EmployeeListScreen(
             ) {
                 StatCard("Staff", staffCount.toString(), Icons.Default.Badge, modifier = Modifier.weight(1f))
                 StatCard("Employees", employeeCount.toString(), Icons.Default.Groups, modifier = Modifier.weight(1f))
-            }
-            ListItemCard {
-                Text("Browse workspace lists", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    "Use Staff Lists for all staff roles. Use Employee Lists for employee-only browsing.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -154,19 +155,27 @@ fun EmployeeListScreen(
                         .weight(1f)
                         .height(68.dp),
                     shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
                     contentPadding = PaddingValues(vertical = 16.dp)
                 ) {
-                    Text("Open Staff Lists")
+                    Text("Staff")
                 }
-                OutlinedButton(
+                Button(
                     onClick = onOpenEmployeeSection,
                     modifier = Modifier
                         .weight(1f)
                         .height(68.dp),
                     shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
                     contentPadding = PaddingValues(vertical = 16.dp)
                 ) {
-                    Text("Open Employee Lists")
+                    Text("Employees")
                 }
             }
         }
@@ -184,8 +193,13 @@ fun EmployeeSectionScreen(
     val uiState by viewModel.uiState.collectAsState()
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
     var addProfileType by rememberSaveable { mutableStateOf(AddProfileType.EMPLOYEE) }
+    var selectedLeaderForAdd by remember { mutableStateOf<Employee?>(null) }
     val isTeamsMode = mode.equals("teams", ignoreCase = true)
-    val screenMode = if (mode.equals("employee", ignoreCase = true)) StaffScreenMode.EMPLOYEE else StaffScreenMode.ALL
+    val screenMode = when {
+        isTeamsMode -> StaffScreenMode.ALL
+        mode.equals("employee", ignoreCase = true) -> StaffScreenMode.EMPLOYEE
+        else -> StaffScreenMode.STAFF
+    }
     val screenTitle = when {
         isTeamsMode -> "Teams"
         screenMode == StaffScreenMode.EMPLOYEE -> "Employee Lists"
@@ -208,7 +222,23 @@ fun EmployeeSectionScreen(
     ) {
         viewModel.filterEmployees(screenMode)
     }
-    val hierarchyGroups = remember(
+    val dynamicStaffRoles = remember(uiState.employees) {
+        mergeRoleOptions(
+            baseOptions = staffRoleOptions,
+            employees = uiState.employees,
+            targetAccessRole = UserRole.EMPLOYEE,
+            includeMatchingAccessRole = false
+        )
+    }
+    val dynamicEmployeeRoles = remember(uiState.employees) {
+        mergeRoleOptions(
+            baseOptions = employeeRoleOptions,
+            employees = uiState.employees,
+            targetAccessRole = UserRole.EMPLOYEE,
+            includeMatchingAccessRole = true
+        )
+    }
+    val teamGroups = remember(
         uiState.employees,
         uiState.searchQuery,
         uiState.selectedDepartment,
@@ -216,20 +246,47 @@ fun EmployeeSectionScreen(
         uiState.selectedRoleName,
         screenMode
     ) {
-        viewModel.groupByLeader(screenMode)
+        viewModel.getLeaders(screenMode).associateWith { leader ->
+            viewModel.getMembers(leader.id, screenMode)
+        }
     }
-    val roleMentions = remember(screenMode, isTeamsMode) {
+    val roleMentions = remember(screenMode, isTeamsMode, dynamicEmployeeRoles, dynamicStaffRoles) {
         when {
             isTeamsMode -> emptyList()
-            screenMode == StaffScreenMode.EMPLOYEE -> employeeRoleOptions
-            else -> staffRoleOptions
+            screenMode == StaffScreenMode.EMPLOYEE -> dynamicEmployeeRoles
+            else -> dynamicStaffRoles
         }
+    }
+    val configuredTeamGroups = remember(teamGroups) {
+        teamGroups.filterValues { reports -> reports.size >= MIN_TEAM_MEMBERS }
+    }
+    val setupTeamGroups = remember(teamGroups) {
+        teamGroups.filterValues { reports -> reports.size < MIN_TEAM_MEMBERS }
+    }
+    val leaderCandidates = remember(uiState.employees) {
+        uiState.employees.filter { it.isEffectiveTeamLeader }
+    }
+    val dialogMode = when {
+        isTeamsMode -> StaffScreenMode.EMPLOYEE
+        addProfileType == AddProfileType.STAFF -> StaffScreenMode.STAFF
+        else -> StaffScreenMode.EMPLOYEE
+    }
+    val dialogRoleOptions = if (dialogMode == StaffScreenMode.EMPLOYEE) dynamicEmployeeRoles else dynamicStaffRoles
+    val assignableEmployees = remember(uiState.employees, selectedLeaderForAdd?.id) {
+        selectedLeaderForAdd?.id?.let(viewModel::getAssignableEmployeesForLeader).orEmpty()
     }
 
     LaunchedEffect(screenMode) {
         viewModel.onSectionChange(
             if (screenMode == StaffScreenMode.EMPLOYEE) DirectorySection.EMPLOYEES else DirectorySection.ALL
         )
+    }
+    LaunchedEffect(uiState.addState) {
+        if (uiState.addState is UiState.Success) {
+            selectedLeaderForAdd = null
+            showAddDialog = false
+            viewModel.clearAddState()
+        }
     }
 
     LoadingOverlay(isLoading = uiState.isLoading) {
@@ -256,9 +313,9 @@ fun EmployeeSectionScreen(
                             else -> "Staff Lists"
                         },
                         subtitle = when {
-                            isTeamsMode -> "Browse team leaders and the employees working under them."
-                            screenMode == StaffScreenMode.EMPLOYEE -> "Browse employee lists with search, role filters, and add flow."
-                            else -> "Browse staff lists with search, role filters, and add flow."
+                            isTeamsMode -> "Leaders and members."
+                            screenMode == StaffScreenMode.EMPLOYEE -> "Search and manage."
+                            else -> "Search and manage."
                         },
                         eyebrow = "People"
                     )
@@ -269,10 +326,12 @@ fun EmployeeSectionScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            if (screenMode == StaffScreenMode.ALL && uiState.currentUser?.accessRole == UserRole.ADMIN) {
+                            if (screenMode == StaffScreenMode.STAFF && uiState.currentUser?.accessRole == UserRole.ADMIN) {
                                 Button(
                                     onClick = {
+                                        viewModel.clearAddState()
                                         addProfileType = AddProfileType.STAFF
+                                        selectedLeaderForAdd = null
                                         showAddDialog = true
                                     },
                                     modifier = Modifier.weight(1f),
@@ -284,7 +343,9 @@ fun EmployeeSectionScreen(
                             } else {
                                 Button(
                                     onClick = {
+                                        viewModel.clearAddState()
                                         addProfileType = AddProfileType.EMPLOYEE
+                                        selectedLeaderForAdd = null
                                         showAddDialog = true
                                     },
                                     modifier = Modifier.weight(1f),
@@ -326,7 +387,7 @@ fun EmployeeSectionScreen(
                 uiState.error?.let { message ->
                     item { ErrorBanner(message = message) }
                 }
-                if (uiState.employees.isEmpty() && !uiState.isLoading) {
+                if (((isTeamsMode && teamGroups.isEmpty()) || (!isTeamsMode && uiState.employees.isEmpty())) && !uiState.isLoading) {
                     item {
                         EmptyState(
                             icon = Icons.Default.Groups,
@@ -335,7 +396,7 @@ fun EmployeeSectionScreen(
                                 screenMode == StaffScreenMode.EMPLOYEE -> "No employees yet"
                                 else -> "No staff yet"
                             },
-                            message = if (isTeamsMode) "Add team leaders and members to see the structure." else "Start by creating the first staff or employee profile for your workspace."
+                            message = if (isTeamsMode) "No team structure yet." else "No profiles yet."
                         )
                     }
                 } else {
@@ -363,14 +424,14 @@ fun EmployeeSectionScreen(
                                     style = MaterialTheme.typography.titleLarge
                                 )
                                 Text(
-                                    text = displayedEmployees.size.toString(),
+                                    text = if (isTeamsMode) (configuredTeamGroups.size + setupTeamGroups.size).toString() else displayedEmployees.size.toString(),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
                     }
-                    if (displayedEmployees.isEmpty()) {
+                    if (!isTeamsMode && displayedEmployees.isEmpty()) {
                         item {
                             EmptyState(
                                 icon = if (screenMode == StaffScreenMode.EMPLOYEE) Icons.Default.Person else Icons.Default.Groups,
@@ -391,14 +452,65 @@ fun EmployeeSectionScreen(
                             )
                         }
                     } else if (isTeamsMode) {
-                        items(hierarchyGroups.entries.toList(), key = { "leader-${it.key.id}" }) { (leader, reports) ->
-                            HierarchyGroupCard(
-                                leader = leader,
-                                reports = reports,
-                                onNavigateToDetail = onNavigateToDetail,
-                                onNavigateToEdit = onNavigateToEdit,
-                                onDelete = viewModel::onDeleteClick
-                            )
+                        if (configuredTeamGroups.isNotEmpty()) {
+                            item {
+                                ListItemCard {
+                                    Text("Active Teams", style = MaterialTheme.typography.titleLarge)
+                                    Text(
+                                        "Teams become visible here after they reach at least $MIN_TEAM_MEMBERS members. The add button disables automatically at $MAX_TEAM_MEMBERS members.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            items(configuredTeamGroups.entries.toList(), key = { "leader-${it.key.id}" }) { (leader, reports) ->
+                                HierarchyGroupCard(
+                                    leader = leader,
+                                    reports = reports,
+                                    onNavigateToDetail = onNavigateToDetail,
+                                    onNavigateToEdit = onNavigateToEdit,
+                                    onDelete = viewModel::onDeleteClick,
+                                    canAddMember = uiState.canManageUsers && reports.size < MAX_TEAM_MEMBERS,
+                                    teamStatusMessage = null,
+                                    onAddMember = {
+                                        addProfileType = AddProfileType.EMPLOYEE
+                                        selectedLeaderForAdd = leader
+                                        showAddDialog = true
+                                    }
+                                )
+                            }
+                        }
+                        if (setupTeamGroups.isNotEmpty()) {
+                            item {
+                                ListItemCard {
+                                    Text("Teams In Setup", style = MaterialTheme.typography.titleLarge)
+                                    Text(
+                                        "These leaders are below the minimum size. Add members until the team reaches $MIN_TEAM_MEMBERS and it will move into Active Teams automatically.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            items(setupTeamGroups.entries.toList(), key = { "setup-leader-${it.key.id}" }) { (leader, reports) ->
+                                HierarchyGroupCard(
+                                    leader = leader,
+                                    reports = reports,
+                                    onNavigateToDetail = onNavigateToDetail,
+                                    onNavigateToEdit = onNavigateToEdit,
+                                    onDelete = viewModel::onDeleteClick,
+                                    canAddMember = uiState.canManageUsers && reports.size < MAX_TEAM_MEMBERS,
+                                    teamStatusMessage = if (reports.size == 0) {
+                                        "Add at least $MIN_TEAM_MEMBERS members before this team appears in Active Teams."
+                                    } else {
+                                        "${MIN_TEAM_MEMBERS - reports.size} more member${if (MIN_TEAM_MEMBERS - reports.size == 1) "" else "s"} needed for this team to go live."
+                                    },
+                                    onAddMember = {
+                                        addProfileType = AddProfileType.EMPLOYEE
+                                        selectedLeaderForAdd = leader
+                                        showAddDialog = true
+                                    }
+                                )
+                            }
                         }
                     } else {
                         items(displayedEmployees, key = { it.id }) { employee ->
@@ -415,12 +527,36 @@ fun EmployeeSectionScreen(
         }
     }
 
-    if (showAddDialog) {
+    if (showAddDialog && selectedLeaderForAdd != null) {
+        AssignExistingEmployeeDialog(
+            leader = selectedLeaderForAdd!!,
+            employees = assignableEmployees,
+            onDismiss = {
+                viewModel.clearAddState()
+                selectedLeaderForAdd = null
+                showAddDialog = false
+            },
+            onAssign = { employeeId ->
+                viewModel.assignExistingEmployeeToLeader(employeeId = employeeId, leaderId = selectedLeaderForAdd!!.id)
+                selectedLeaderForAdd = null
+                showAddDialog = false
+            }
+        )
+    } else if (showAddDialog) {
         AddEmployeeDialog(
             title = addDialogTitle,
-            mode = if (addProfileType == AddProfileType.STAFF) StaffScreenMode.ALL else StaffScreenMode.EMPLOYEE,
+            mode = dialogMode,
             canCreateAdmin = uiState.currentUser?.accessRole == UserRole.ADMIN,
-            onDismiss = { showAddDialog = false },
+            roleOptions = dialogRoleOptions,
+            leaders = leaderCandidates,
+            presetDepartment = selectedLeaderForAdd?.department,
+            presetLeaderId = selectedLeaderForAdd?.id,
+            errorMessage = uiState.error,
+            onDismiss = {
+                viewModel.clearAddState()
+                selectedLeaderForAdd = null
+                showAddDialog = false
+            },
             onSubmit = { name, role, department, email, contact, gender, isTeamLeader, leaderId ->
                 viewModel.addEmployee(
                     name = name,
@@ -431,17 +567,16 @@ fun EmployeeSectionScreen(
                     gender = gender,
                     isTeamLeader = isTeamLeader,
                     leaderId = leaderId,
-                    mode = screenMode
+                    mode = dialogMode
                 )
-                showAddDialog = false
             }
         )
     }
 
     if (uiState.showDeleteDialog && uiState.employeeToDelete != null) {
         ConfirmationDialog(
-            title = "Remove Staff Profile",
-            message = "Mark ${uiState.employeeToDelete?.name} as inactive?",
+            title = "Delete Profile",
+            message = "Delete ${uiState.employeeToDelete?.name} from the app and Firebase?",
             onConfirm = viewModel::confirmDelete,
             onDismiss = viewModel::onDeleteDismiss
         )
@@ -454,7 +589,10 @@ private fun HierarchyGroupCard(
     reports: List<Employee>,
     onNavigateToDetail: (String) -> Unit,
     onNavigateToEdit: (String) -> Unit,
-    onDelete: (Employee) -> Unit
+    onDelete: (Employee) -> Unit,
+    canAddMember: Boolean,
+    teamStatusMessage: String?,
+    onAddMember: () -> Unit
 ) {
     var expanded by rememberSaveable(leader.id) { mutableStateOf(true) }
     Card(
@@ -468,60 +606,78 @@ private fun HierarchyGroupCard(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                EmployeeAvatar(
-                    name = leader.name,
-                    imageUrl = leader.avatar.ifBlank { leader.profileImageUrl.orEmpty() },
-                    size = 60.dp
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(leader.name, style = MaterialTheme.typography.titleLarge)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { expanded = !expanded },
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    EmployeeAvatar(
+                        name = leader.name,
+                        imageUrl = leader.avatar.ifBlank { leader.profileImageUrl.orEmpty() },
+                        size = 60.dp
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(leader.name, style = MaterialTheme.typography.titleLarge)
                         DepartmentBadge(leader.department)
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant
-                        ) {
-                            Text(
-                                "${reports.size} members",
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
                     }
                 }
-            }
-            Icon(
-                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                contentDescription = if (expanded) "Collapse team" else "Expand team",
-                tint = MaterialTheme.colorScheme.primary
-            )
-        }
-        AnimatedVisibility(
-            visible = expanded,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically()
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                reports.forEach { employee ->
-                    TeamMemberRow(
-                        employee = employee,
-                        onNavigateToDetail = onNavigateToDetail,
-                        onNavigateToEdit = onNavigateToEdit,
-                        onDelete = onDelete
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = onAddMember,
+                        enabled = canAddMember
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = if (canAddMember) "Add member" else "Team full",
+                            tint = if (canAddMember) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                        )
+                    }
+                    Icon(
+                        imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (expanded) "Collapse team" else "Expand team",
+                        tint = MaterialTheme.colorScheme.primary
                     )
                 }
             }
-        }
+            if (teamStatusMessage != null || !canAddMember) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                ) {
+                    Text(
+                        text = teamStatusMessage ?: "Team is full. Remove a member before adding another.",
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            AnimatedVisibility(
+                visible = expanded,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    reports.forEach { employee ->
+                        TeamMemberRow(
+                            employee = employee,
+                            onNavigateToDetail = onNavigateToDetail,
+                            onNavigateToEdit = onNavigateToEdit,
+                            onDelete = onDelete
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -533,31 +689,223 @@ private fun TeamMemberRow(
     onNavigateToEdit: (String) -> Unit,
     onDelete: (Employee) -> Unit
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth().clickable { onNavigateToDetail(employee.id) },
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
+    ListItemCard(onClick = { onNavigateToDetail(employee.id) }) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                EmployeeAvatar(
+                    name = employee.name,
+                    imageUrl = employee.avatar.ifBlank { employee.profileImageUrl.orEmpty() },
+                    size = 48.dp
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(employee.name, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        employee.role.ifBlank { employee.accessRole.displayName },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                    ) {
+                        Text(
+                            text = "ID: ${employee.employeeId.ifBlank { "-" }}",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalAlignment = Alignment.End
+                ) {
+                    IconButton(onClick = { onNavigateToEdit(employee.id) }) {
+                        Icon(Icons.Default.Edit, contentDescription = "Edit member")
+                    }
+                    IconButton(onClick = { onDelete(employee) }) {
+                        Icon(Icons.Default.Delete, contentDescription = "Delete member")
+                    }
+                }
+            }
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TeamMemberDetail(
+                        label = "Email",
+                        value = employee.email.ifBlank { "-" }
+                    )
+                    TeamMemberDetail(
+                        label = "Department",
+                        value = employee.department.displayName
+                    )
+                    TeamMemberDetail(
+                        label = "Contact",
+                        value = employee.contact.ifBlank { "-" }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TeamMemberDetail(
+    label: String,
+    value: String
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value.ifBlank { "-" },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+@Composable
+private fun AssignExistingEmployeeDialog(
+    leader: Employee,
+    employees: List<Employee>,
+    onDismiss: () -> Unit,
+    onAssign: (String) -> Unit
+) {
+    var selectedEmployeeId by rememberSaveable(leader.id) { mutableStateOf("") }
+    val selectedEmployee = employees.firstOrNull { it.id == selectedEmployeeId }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add Existing Employee") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Assign an existing employee to ${leader.name}. No new account is created here, and only employees without a team are shown.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                SelectorField(
+                    label = "Team Leader",
+                    value = leader.name,
+                    onClick = {}
+                )
+                if (employees.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    ) {
+                        Text(
+                            text = "No unassigned employees are available right now.",
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    ExistingEmployeeDropdown(
+                        employees = employees,
+                        selectedEmployeeId = selectedEmployeeId,
+                        onSelected = { selectedEmployeeId = it }
+                    )
+                    selectedEmployee?.let { employee ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(employee.name, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    employee.role.ifBlank { employee.accessRole.displayName },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    employee.employeeId.ifBlank { "-" },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = selectedEmployeeId.isNotBlank(),
+                onClick = { onAssign(selectedEmployeeId) },
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Add To Team")
+            }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss, shape = RoundedCornerShape(12.dp)) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+private fun ExistingEmployeeDropdown(
+    employees: List<Employee>,
+    selectedEmployeeId: String,
+    onSelected: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedEmployee = employees.firstOrNull { it.id == selectedEmployeeId }
+
+    Box {
+        SelectorField(
+            label = "Employee",
+            value = selectedEmployee?.let { "${it.name} (${it.employeeId})" } ?: "Select existing employee",
+            onClick = { expanded = true }
+        )
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 240.dp)
         ) {
-            EmployeeAvatar(
-                name = employee.name,
-                imageUrl = employee.avatar.ifBlank { employee.profileImageUrl.orEmpty() },
-                size = 44.dp
-            )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(employee.name, style = MaterialTheme.typography.titleMedium)
-                Text(employee.role.ifBlank { employee.email }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            IconButton(onClick = { onNavigateToEdit(employee.id) }) {
-                Icon(Icons.Default.Edit, contentDescription = "Edit staff")
-            }
-            IconButton(onClick = { onDelete(employee) }) {
-                Icon(Icons.Default.Delete, contentDescription = "Delete staff")
+            employees.forEach { employee ->
+                DropdownMenuItem(
+                    text = { Text("${employee.name} (${employee.employeeId})") },
+                    onClick = {
+                        expanded = false
+                        onSelected(employee.id)
+                    }
+                )
             }
         }
     }
@@ -578,11 +926,39 @@ private fun emptyDirectoryMessage(
     }
 }
 
+private fun mergeRoleOptions(
+    baseOptions: List<String>,
+    employees: List<Employee>,
+    targetAccessRole: UserRole,
+    includeMatchingAccessRole: Boolean
+): List<String> {
+    val discovered = employees
+        .filter { employee ->
+            if (includeMatchingAccessRole) {
+                employee.accessRole == targetAccessRole
+            } else {
+                employee.accessRole != targetAccessRole
+            }
+        }
+        .mapNotNull { employee ->
+            employee.role.trim().takeIf { it.isNotBlank() }
+        }
+
+    return (baseOptions + discovered)
+        .distinctBy { it.lowercase() }
+        .sortedBy { it.lowercase() }
+}
+
 @Composable
 private fun AddEmployeeDialog(
     title: String,
     mode: StaffScreenMode,
     canCreateAdmin: Boolean,
+    roleOptions: List<String>,
+    leaders: List<Employee>,
+    presetDepartment: Department? = null,
+    presetLeaderId: String? = null,
+    errorMessage: String? = null,
     onDismiss: () -> Unit,
     onSubmit: (String, String, Department, String, String, Gender, Boolean, String) -> Unit
 ) {
@@ -591,11 +967,16 @@ private fun AddEmployeeDialog(
     var role by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
     var contact by rememberSaveable { mutableStateOf("") }
-    var department by rememberSaveable { mutableStateOf("") }
+    var department by rememberSaveable { mutableStateOf(presetDepartment?.name.orEmpty()) }
     var gender by rememberSaveable { mutableStateOf("") }
     var isTeamLeader by rememberSaveable { mutableStateOf(false) }
-    var leaderId by rememberSaveable { mutableStateOf("") }
-    val roleOptions = if (isEmployeeMode) employeeRoleOptions else staffRoleOptions
+    var leaderId by rememberSaveable { mutableStateOf(presetLeaderId.orEmpty()) }
+    val filteredLeaders = remember(leaders, department, presetLeaderId) {
+        leaders.filter { leader ->
+            presetLeaderId != null || department.isBlank() || leader.department == Department.fromString(department)
+        }
+    }
+    val lockedLeader = leaders.firstOrNull { it.id == presetLeaderId }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -619,6 +1000,20 @@ private fun AddEmployeeDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                errorMessage?.let { message ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            text = message,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
                 EptTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -632,14 +1027,37 @@ private fun AddEmployeeDialog(
                     placeholder = if (isEmployeeMode) "Select employee role" else "Select staff role",
                     onSelected = { role = it }
                 )
-                DepartmentDropdown(
-                    selected = department,
-                    placeholder = "Select department",
-                    onSelected = {
-                        department = it.name
-                        leaderId = ""
+                if (presetDepartment != null) {
+                    SelectorField(
+                        label = "Department",
+                        value = presetDepartment.displayName,
+                        onClick = {}
+                    )
+                } else {
+                    DepartmentDropdown(
+                        selected = department,
+                        placeholder = "Select department",
+                        onSelected = {
+                            department = it.name
+                            leaderId = ""
+                        }
+                    )
+                }
+                if (isEmployeeMode) {
+                    if (lockedLeader != null) {
+                        SelectorField(
+                            label = "Team Leader",
+                            value = lockedLeader.name,
+                            onClick = {}
+                        )
+                    } else {
+                        LeaderDropdown(
+                            leaders = filteredLeaders,
+                            selectedLeaderId = leaderId,
+                            onSelected = { leaderId = it }
+                        )
                     }
-                )
+                }
                 EptTextField(
                     value = email,
                     onValueChange = { email = it },
@@ -648,9 +1066,10 @@ private fun AddEmployeeDialog(
                 )
                 EptTextField(
                     value = contact,
-                    onValueChange = { contact = it },
+                    onValueChange = { contact = normalizeContactInput(it) },
                     label = "Contact",
-                    leadingIcon = Icons.Default.Call
+                    leadingIcon = Icons.Default.Call,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                 )
                 GenderDropdown(
                     selected = gender,
@@ -666,7 +1085,7 @@ private fun AddEmployeeDialog(
                     department.isNotBlank() &&
                     gender.isNotBlank() &&
                     email.isNotBlank() &&
-                    contact.isNotBlank(),
+                    contact.length == 10,
                 onClick = {
                     onSubmit(
                         name.trim(),
@@ -802,46 +1221,83 @@ private fun StaffMemberCard(
     onDelete: (Employee) -> Unit
 ) {
     ListItemCard(onClick = { onNavigateToDetail(employee.id) }) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            EmployeeAvatar(
-                name = employee.name,
-                imageUrl = employee.avatar.ifBlank { employee.profileImageUrl.orEmpty() },
-                size = 56.dp
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(employee.name, style = MaterialTheme.typography.titleLarge)
-                    Text(employee.email, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                EmployeeAvatar(
+                    name = employee.name,
+                    imageUrl = employee.avatar.ifBlank { employee.profileImageUrl.orEmpty() },
+                    size = 52.dp
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        employee.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                    Text(
+                        employee.role.ifBlank { employee.accessRole.displayName },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                    Text(
+                        employee.employeeId,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
                 }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    DepartmentBadge(employee.department)
-                    Text(
-                        text = employee.employeeId,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                InlineActionHint("View staff details")
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                IconButton(onClick = { onNavigateToEdit(employee.id) }) {
-                    Icon(Icons.Default.Edit, contentDescription = "Edit staff")
-                }
-                IconButton(onClick = { onDelete(employee) }) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete staff")
+                    IconButton(onClick = { onNavigateToEdit(employee.id) }) {
+                        Icon(Icons.Default.Edit, contentDescription = "Edit staff")
+                    }
+                    IconButton(onClick = { onDelete(employee) }) {
+                        Icon(Icons.Default.Delete, contentDescription = "Delete staff")
+                    }
                 }
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StaffInfoChip(employee.accessRole.displayName, Modifier.weight(1f))
+                StaffInfoChip(employee.department.displayName, Modifier.weight(1f))
+            }
+            InlineActionHint("View details")
         }
+    }
+}
+
+@Composable
+private fun StaffInfoChip(text: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Text(
+            text = text.ifBlank { "-" },
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -884,7 +1340,7 @@ fun EmployeeFormScreen(
             ) {
                 ScreenHeaderCard(
                     title = if (employeeId == null) "Create staff profile" else "Update staff profile",
-                    subtitle = "Keep identity, department, and contact information complete so analytics and auth stay accurate.",
+                    subtitle = "Identity and contact.",
                     eyebrow = "Staff form"
                 )
                 EptTextField(
@@ -930,7 +1386,8 @@ fun EmployeeFormScreen(
                     onValueChange = viewModel::onContactChange,
                     label = "Contact",
                     leadingIcon = Icons.Default.Call,
-                    error = uiState.contactError
+                    error = uiState.contactError,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                 )
                 if (uiState.saveResult is UiState.Error) {
                     ErrorBanner(message = (uiState.saveResult as UiState.Error).message)
